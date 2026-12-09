@@ -857,11 +857,17 @@ function targetCamera(pos,yaw,driving){
 }
 
 /* ================= BOOT ================= */
-setTimeout(()=>{
-  document.getElementById('load-fill').style.width='100%';
-  setTimeout(()=>{ document.getElementById('loading').style.opacity='0'; setTimeout(()=>document.getElementById('loading').remove(),400); },400);
-},500);
+try {
+  setTimeout(()=>{
+    document.getElementById('load-fill').style.width='100%';
+    setTimeout(()=>{ document.getElementById('loading').style.opacity='0'; setTimeout(()=>document.getElementById('loading').remove(),400); },400);
+  },500);
 
-animate();
+  animate();
 
-window.GTI={score,wanted,money,health,enterCar,exitCar,shoot,WEAPONS};
+  window.GTI={score,wanted,money,health,enterCar,exitCar,shoot,WEAPONS};
+} catch(e){
+  console.error('GTI boot error:', e);
+  const el=document.getElementById('loading');
+  if(el){ el.style.opacity='0'; setTimeout(()=>el.remove(),400); }
+}
