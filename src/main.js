@@ -16,6 +16,7 @@ const CAR_SPEED = 44;
 const TURN = 0.15;
 
 let score = 0, wanted = 0, money = 0, health = 100, armor = 0;
+let gameStarted=false, gameOver=false;
 let weaponIdx = 0;
 const WEAPONS = [
   { name: 'fist', dmg: 25, range: 2.6, rof: 400, spread: 0, ammo: Infinity, color: 0xffffff },
@@ -244,7 +245,18 @@ let playerYaw=0, playerPitch=0, onGround=false;
 let healthRegenT=0;
 
 /* ================= PARTICLES ================= */
-const particles=[];
+const particles=[], rains=[];
+const rainGeo=new THREE.BufferGeometry();
+const rainPos=new Float32Array(400*3);
+for(let i=0;i<400*3;i+=3){
+  rainPos[i]=(Math.random()-0.5)*(CITY_BLOCKS*(BLOCK+STREET));
+  rainPos[i+1]=Math.random()*40;
+  rainPos[i+2]=(Math.random()-0.5)*(CITY_BLOCKS*(BLOCK+STREET));
+}
+rainGeo.setAttribute('position',new THREE.BufferAttribute(rainPos,3));
+const rainMat=new THREE.PointsMaterial({color:0xaaaaff,size:0.15,transparent:true,opacity:0.4});
+const rain=new THREE.Points(rainGeo,rainMat);
+scene.add(rain);
 function spawnParticles(pos,count,color,life,spread,gravity){
   for(let i=0;i<count;i++){
     const p=new THREE.Mesh(new THREE.SphereGeometry(0.2,5,5),new THREE.MeshBasicMaterial({color}));
@@ -378,9 +390,12 @@ muzzleFlash.visible=false; scene.add(muzzleFlash);
 const bulletDecals=[];
 
 function shoot(){
+  ensureAudio();
+  if(weapon.name==='fist'){ melee(); return; }
   const now=performance.now();
   if(now-lastShot<weapon.rof) return;
   lastShot=now;
+  playGunshot();
   if(weapon.ammo!==Infinity){ if(ammo<=0) return; ammo--; }
   const dir=new THREE.Vector3(); camera.getWorldDirection(dir);
   const start=playerPos.clone().add(new THREE.Vector3(0,1.5,0));
@@ -404,6 +419,7 @@ function shoot(){
   updateHUD();
 }
 function melee(){
+  playHit();
   const dir=new THREE.Vector3(); camera.getWorldDirection(dir);
   const raycaster=new THREE.Raycaster(playerPos.clone().add(new THREE.Vector3(0,1.5,0)),dir,0,2.8);
   const hits=raycaster.intersectObjects(peds.map(p=>p.mesh));
@@ -418,6 +434,7 @@ function killPed(p){
   money+=15; score+=75; addWanted(1); updateHUD();
 }
 function explodeCar(c){
+  playExplosion();
   const i=vehicles.indexOf(c); if(i<0) return;
   const pos=c.pos.clone(); scene.remove(c.mesh); vehicles.splice(i,1);
   const ci=cops.indexOf(c); if(ci>=0) cops.splice(ci,1);
@@ -472,11 +489,50 @@ function pickupThink(dt){
       if(pk.type==='health'){ health=Math.min(100,health+30); }
       else if(pk.type==='armor'){ armor=Math.min(100,armor+30); }
       else { money+=100; score+=200; }
+      playPickup();
       scene.remove(pk.mesh); pickups.splice(pickups.indexOf(pk),1);
       updateHUD();
     }
   });
 }
+
+/* ================= AUDIO (Web Audio procedural) ================= */
+let audioCtx;
+function ensureAudio(){
+  if(!audioCtx){ audioCtx=new(window.AudioContext||window.webkitAudioContext)(); }
+}
+function playTone(freq,type,time,dur,vol=0.1){
+  ensureAudio();
+  const t=audioCtx.currentTime+(time||0);
+  const o=audioCtx.createOscillator(); const g=audioCtx.createGain();
+  o.type=type; o.frequency.setValueAtTime(freq,t);
+  g.gain.setValueAtTime(vol,t); g.gain.exponentialRampToValueAtTime(0.001,t+dur);
+  o.connect(g); g.connect(audioCtx.destination); o.start(t); o.stop(t+dur);
+}
+function playGunshot(){ ensureAudio();
+  const t=audioCtx.currentTime; const n=audioCtx.createBufferSource();
+  const buf=audioCtx.createBuffer(1,audioCtx.sampleRate*0.15,audioCtx.sampleRate);
+  const d=buf.getChannelData(0); for(let i=0;i<d.length;i++) d[i]=(Math.random()*2-1)*Math.exp(-i*40);
+  n.buffer=buf; n.connect(audioCtx.destination); n.start(t);
+}
+function playExplosion(){ ensureAudio();
+  const t=audioCtx.currentTime; const n=audioCtx.createBufferSource();
+  const buf=audioCtx.createBuffer(1,audioCtx.sampleRate*0.6,audioCtx.sampleRate);
+  const d=buf.getChannelData(0); for(let i=0;i<d.length;i++) d[i]=(Math.random()*2-1)*Math.exp(-i*8);
+  n.buffer=buf; n.connect(audioCtx.destination); n.start(t);
+  playTone(60,'sawtooth',0,0.5,0.15);
+}
+function playSiren(){ ensureAudio();
+  const t=audioCtx.currentTime;
+  playTone(700,'square',0,0.25,0.12);
+  playTone(900,'square',0.28,0.25,0.12);
+}
+function playEngine(active){ ensureAudio();
+  const t=audioCtx.currentTime;
+  playTone(active?110:60,'sawtooth',0,0.15,active?0.04:0.02);
+}
+function playHit(){ ensureAudio(); playTone(180,'square',0,0.12,0.12); }
+function playPickup(){ ensureAudio(); playTone(900,'sine',0,0.15,0.1); playTone(1200,'sine',0.1,0.15,0.1); }
 
 /* ================= INPUT ================= */
 const keys={}, mouse=new THREE.Vector2(), pointerLocked=false;
@@ -502,7 +558,17 @@ window.addEventListener('mousemove',e=>{
   playerPitch=Math.max(-Math.PI/2+0.05,Math.min(Math.PI/2-0.05,playerPitch));
 });
 document.addEventListener('pointerlockchange',()=>{pointerLocked=!!document.pointerLockElement;});
-canvas.addEventListener('click',()=>{if(!pointerLocked) canvas.requestPointerLock();});
+canvas.addEventListener('click',()=>{if(!pointerLocked&&gameStarted) canvas.requestPointerLock();});
+document.getElementById('start-btn').addEventListener('click',()=>{
+  document.getElementById('start-screen').style.display='none';
+  gameStarted=true; canvas.requestPointerLock();
+});
+document.getElementById('restart-btn').addEventListener('click',()=>{
+  document.getElementById('gameover-screen').style.display='none';
+  health=100; armor=0; money=0; score=0; wanted=0;
+  playerPos.set(0,0.5,0); playerVel.set(0,0,0);
+  gameStarted=true; gameOver=false; updateHUD(); canvas.requestPointerLock();
+});
 window.addEventListener('resize',()=>{
   camera.aspect=window.innerWidth/window.innerHeight; camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth,window.innerHeight); composer.setSize(window.innerWidth,window.innerHeight);
@@ -581,12 +647,24 @@ function missionThink(dt){
 let lastTime=performance.now();
 function animate(){
   requestAnimationFrame(animate);
+  if(!gameStarted||gameOver){ composer.render(); return; }
   const dt=Math.min(0.05,clock.getDelta());
   const now=performance.now();
   const fdt=Math.min(0.05,(now-lastTime)/1000); lastTime=now;
 
   const tod=(Date.now()%400000)/400000;
   const dayFactor=Math.sin((tod-0.25)*Math.PI*2);
+  const raining=Math.sin(tod*Math.PI*2*0.5)>0.6&&dayFactor<0.2;
+  rain.visible=raining;
+  rain.material.opacity=raining?0.5:0;
+  if(raining){
+    const pos=rain.geometry.attributes.position.array;
+    for(let i=1;i<pos.length;i+=3){
+      pos[i]-=0.9;
+      if(pos[i]<0) pos[i]=40;
+    }
+    rain.geometry.attributes.position.needsUpdate=true;
+  }
   scene.background.copy(new THREE.Color().setHSL(0.6,0.6,0.14+Math.max(0,dayFactor)*0.38));
   scene.fog.color.copy(scene.background); sky.material.color.copy(scene.background);
   sun.position.set(60+Math.cos(tod*Math.PI*2)*85,45+Math.sin((tod-0.25)*Math.PI*2)*65,40); sun.lookAt(0,0,0);
@@ -602,6 +680,25 @@ function animate(){
   if(health<100&&healthRegenT>5){ health=Math.min(100,health+0.4); healthRegenT=0; }
 
   updateHUD(); drawMinimap(); trafficThink(); pedThink(fdt); policeThink(fdt); pickupThink(fdt); missionThink(fdt);
+
+  // car-to-car collision
+  for(let i=0;i<vehicles.length;i++){
+    for(let j=i+1;j<vehicles.length;j++){
+      const a=vehicles[i],b=vehicles[j];
+      const d=a.pos.distanceTo(b.pos);
+      if(d<2.2){
+        const nx=a.pos.x-b.pos.x, nz=a.pos.z-b.pos.z;
+        const len=Math.hypot(nx,nz)||1;
+        const push=2.2-len;
+        a.pos.x+=(nx/len)*push*0.5; a.pos.z+=(nz/len)*push*0.5;
+        b.pos.x-=(nx/len)*push*0.5; b.pos.z-=(nz/len)*push*0.5;
+        a.mesh.position.copy(a.pos); b.mesh.position.copy(b.pos);
+        a.speed*=0.5; b.speed*=0.5;
+        cameraShake=0.08;
+        if(d<1.4&&Math.random()<0.3){ playHit(); addWanted(1); }
+      }
+    }
+  }
 
   for(let i=particles.length-1;i>=0;i--){
     const p=particles[i]; p.position.add(p.userData.v); p.userData.v.y-=p.userData.gravity*dt; p.userData.life-=dt;
@@ -628,8 +725,16 @@ function animate(){
   if(playerPos.y+playerVel.y*dt<0.5){ playerPos.y=0.5; playerVel.y=0; onGround=true; } else { playerPos.y+=playerVel.y*dt; onGround=false; }
   playerGroup.position.copy(playerPos); playerGroup.rotation.y=playerYaw; head.rotation.x=-playerPitch; head.rotation.y=playerYaw;
 
+  if(health<=0&&!gameOver){
+    gameOver=true; document.getElementById('gameover-screen').style.display='flex';
+    document.getElementById('final-score').textContent='Score: '+score+'   |   Money: $'+money;
+    if(document.pointerLockElement) document.exitPointerLock();
+  }
+
   if(inCar&&currentCar){
     const c=currentCar;
+    const accel=keys['KeyW']||keys['KeyS'];
+    if(accel&&Math.abs(c.speed)>1) playEngine(true); else playEngine(false);
     if(keys['KeyW']) c.speed=Math.min(c.speed+0.65,CAR_SPEED);
     if(keys['KeyS']) c.speed=Math.max(c.speed-0.85,-CAR_SPEED*0.5);
     if(keys['KeyA']) c.yaw-=TURN*(Math.abs(c.speed)/CAR_SPEED+0.35);
