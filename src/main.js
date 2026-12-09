@@ -59,7 +59,7 @@ scene.add(ambient);
 const dirLight = new THREE.DirectionalLight(0xffffff, 1.2);
 dirLight.position.set(60, 80, 40);
 dirLight.castShadow = true;
-dirLight.shadow.mapSize.set(2048, 2048);
+dirLight.shadow.mapSize.set(1024, 1024);
 dirLight.shadow.camera.near = 5; dirLight.shadow.camera.far = 260;
 dirLight.shadow.camera.left = -140; dirLight.shadow.camera.right = 140;
 dirLight.shadow.camera.top = 140; dirLight.shadow.camera.bottom = -140;
@@ -233,12 +233,29 @@ for(let i=0;i<=CITY_BLOCKS;i++){
   }
 }
 
-/* ================= PLAYER ================= */
+/* ================= PLAYER MODEL (simple humanoid) ================= */
 const playerGroup=new THREE.Group(); scene.add(playerGroup);
-const body=new THREE.Mesh(new THREE.CapsuleGeometry(0.4,1.4,4,8),new THREE.MeshStandardMaterial({color:0xee7766}));
-body.castShadow=true; playerGroup.add(body);
-const head=new THREE.Mesh(new THREE.SphereGeometry(0.32,10,10),new THREE.MeshStandardMaterial({color:0xddaa88}));
-head.position.y=1.9; head.castShadow=true; playerGroup.add(head);
+const skinMat=new THREE.MeshStandardMaterial({color:0xddaa88});
+const clothMat=new THREE.MeshStandardMaterial({color:0xee7766});
+
+// torso
+const torso=new THREE.Mesh(new THREE.BoxGeometry(0.5,1.0,0.32),clothMat);
+torso.position.y=1.05; torso.castShadow=true; playerGroup.add(torso);
+// head
+const head=new THREE.Mesh(new THREE.BoxGeometry(0.34,0.34,0.34),skinMat);
+head.position.y=1.75; head.castShadow=true; playerGroup.add(head);
+// arms
+const armL=new THREE.Mesh(new THREE.BoxGeometry(0.18,0.85,0.18),clothMat);
+armL.position.set(-0.34,1.1,0); armL.castShadow=true; playerGroup.add(armL);
+const armR=new THREE.Mesh(new THREE.BoxGeometry(0.18,0.85,0.18),clothMat);
+armR.position.set(0.34,1.1,0); armR.castShadow=true; playerGroup.add(armR);
+// legs
+const legL=new THREE.Mesh(new THREE.BoxGeometry(0.22,0.95,0.22),new THREE.MeshStandardMaterial({color:0x222244}));
+legL.position.set(-0.16,0.4,0); legL.castShadow=true; playerGroup.add(legL);
+const legR=new THREE.Mesh(new THREE.BoxGeometry(0.22,0.95,0.22),new THREE.MeshStandardMaterial({color:0x222244}));
+legR.position.set(0.16,0.4,0); legR.castShadow=true; playerGroup.add(legR);
+// store for animation
+playerGroup.userData.parts={torso,head,armL,armR,legL,legR};
 
 let playerPos=new THREE.Vector3(0,0.5,0), playerVel=new THREE.Vector3();
 let playerYaw=0, playerPitch=0, onGround=false;
@@ -432,6 +449,7 @@ function killPed(p){
   const i=peds.indexOf(p); if(i<0) return;
   scene.remove(p.mesh); peds.splice(i,1);
   money+=15; score+=75; addWanted(1); updateHUD();
+  window.GTI.missionKill();
 }
 function explodeCar(c){
   playExplosion();
@@ -573,6 +591,7 @@ window.addEventListener('resize',()=>{
   camera.aspect=window.innerWidth/window.innerHeight; camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth,window.innerHeight); composer.setSize(window.innerWidth,window.innerHeight);
 });
+window.addEventListener('contextmenu',e=>e.preventDefault());
 
 /* ================= COLLISION ================= */
 function testBuilding(x,z,r){
@@ -631,26 +650,58 @@ function drawMinimap(){
 }
 
 /* ================= MISSION ================= */
-let missionTimer=0, missionTarget=null;
+let missionTimer=0, missionTarget=null, missionMarker=null, missionType='delivery', missionKills=0, missionKillsTarget=5;
+const MISSION_TYPES=['delivery','kill'];
+function startMission(){
+  missionType=MISSION_TYPES[Math.floor(Math.random()*MISSION_TYPES.length)];
+  if(missionType==='delivery'){
+    missionTarget=new THREE.Vector3((Math.random()-0.5)*(CITY_BLOCKS*(BLOCK+STREET))*0.85,0,(Math.random()-0.5)*(CITY_BLOCKS*(BLOCK+STREET))*0.85);
+    $id('mission').textContent='DELIVERY — REACH THE YELLOW MARKER';
+    createMissionMarker(missionTarget,0xffcc00);
+  } else {
+    missionKills=0; missionKillsTarget=3+Math.floor(Math.random()*4);
+    $id('mission').textContent='HITMAN — ELIMINATE '+missionKillsTarget+' TARGETS';
+  }
+  missionMarker=null;
+}
+function createMissionMarker(pos,color){
+  if(missionMarker){ scene.remove(missionMarker); missionMarker.geometry.dispose(); missionMarker.material.dispose(); }
+  const g=new THREE.Group();
+  const base=new THREE.Mesh(new THREE.CylinderGeometry(0,1.2,2.4,16),new THREE.MeshBasicMaterial({color}));
+  base.position.y=1.2; base.castShadow=true; g.add(base);
+  const light=new THREE.PointLight(color,2,15); light.position.y=2; g.add(light);
+  g.position.copy(pos); scene.add(g);
+  missionMarker=g;
+}
+function updateMissionMarker(){
+  if(missionMarker&&missionTarget) missionMarker.position.copy(missionTarget);
+}
 function missionThink(dt){
   missionTimer+=dt;
   if(wanted>0){ $id('mission').textContent='WANTED LEVEL '+wanted+' — ESCAPE THE POLICE'; return; }
-  if(!missionTarget){
-    missionTarget=new THREE.Vector3((Math.random()-0.5)*(CITY_BLOCKS*(BLOCK+STREET))*0.85,0,(Math.random()-0.5)*(CITY_BLOCKS*(BLOCK+STREET))*0.85);
-    $id('mission').textContent='DELIVERY — REACH THE MARKER';
+  if(!missionTarget){ startMission(); }
+  if(missionType==='delivery'){
+    const d=playerPos.distanceTo(missionTarget);
+    if(d<8){ money+=300; score+=1000; if(missionMarker){scene.remove(missionMarker);missionMarker=null;} missionTarget=null; $id('mission').textContent='DELIVERY COMPLETE — +$300'; setTimeout(()=>{$id('mission').textContent='';missionTarget=null;startMission();},1800); }
+  } else {
+    $id('mission').textContent='HITMAN — ELIMINATE '+missionKills+' / '+missionKillsTarget+' TARGETS';
+    if(missionKills>=missionKillsTarget){ money+=400; score+=1200; missionKills=0; missionTarget=null; $id('mission').textContent='CONTRACT COMPLETE — +$400'; setTimeout(()=>{$id('mission').textContent='';missionTarget=null;startMission();},1800); }
   }
-  const d=playerPos.distanceTo(missionTarget);
-  if(d<8){ money+=300; score+=1000; missionTarget=null; $id('mission').textContent='DELIVERY COMPLETE — +$300'; setTimeout(()=>{$id('mission').textContent='';},1800); }
 }
+// expose kill counter for combat
+window.GTI.missionKill=()=>{ if(missionType==='kill'){ missionKills++; if(missionKills>=missionKillsTarget){ money+=400; score+=1200; missionTarget=null; $id('mission').textContent='CONTRACT COMPLETE — +$400'; setTimeout(()=>{$id('mission').textContent='';missionTarget=null;startMission();},1800); } } };
 
 /* ================= MAIN LOOP ================= */
 let lastTime=performance.now();
+let frames=0, fpsTime=performance.now(), currentFPS=60;
 function animate(){
   requestAnimationFrame(animate);
   if(!gameStarted||gameOver){ composer.render(); return; }
   const dt=Math.min(0.05,clock.getDelta());
   const now=performance.now();
   const fdt=Math.min(0.05,(now-lastTime)/1000); lastTime=now;
+  frames++;
+  if(now-fpsTime>=1000){ currentFPS=frames; frames=0; fpsTime=now; $id('fps').textContent=currentFPS+' fps'; }
 
   const tod=(Date.now()%400000)/400000;
   const dayFactor=Math.sin((tod-0.25)*Math.PI*2);
@@ -659,8 +710,9 @@ function animate(){
   rain.material.opacity=raining?0.5:0;
   if(raining){
     const pos=rain.geometry.attributes.position.array;
+    const step=currentFPS<30?2:1; // skip frames when low FPS
     for(let i=1;i<pos.length;i+=3){
-      pos[i]-=0.9;
+      pos[i]-=0.9*step;
       if(pos[i]<0) pos[i]=40;
     }
     rain.geometry.attributes.position.needsUpdate=true;
@@ -679,7 +731,7 @@ function animate(){
   healthRegenT+=dt;
   if(health<100&&healthRegenT>5){ health=Math.min(100,health+0.4); healthRegenT=0; }
 
-  updateHUD(); drawMinimap(); trafficThink(); pedThink(fdt); policeThink(fdt); pickupThink(fdt); missionThink(fdt);
+  updateHUD(); drawMinimap(); trafficThink(); pedThink(fdt); policeThink(fdt); pickupThink(fdt); missionThink(fdt); updateMissionMarker();
 
   // car-to-car collision
   for(let i=0;i<vehicles.length;i++){
@@ -724,6 +776,22 @@ function animate(){
   if(!testBuilding(playerPos.x,nz,0.45)) playerPos.z=nz;
   if(playerPos.y+playerVel.y*dt<0.5){ playerPos.y=0.5; playerVel.y=0; onGround=true; } else { playerPos.y+=playerVel.y*dt; onGround=false; }
   playerGroup.position.copy(playerPos); playerGroup.rotation.y=playerYaw; head.rotation.x=-playerPitch; head.rotation.y=playerYaw;
+
+  // simple walk animation
+  const parts=playerGroup.userData.parts;
+  const moving=move.length()>0&&onGround;
+  const walkTime=performance.now()*0.008;
+  if(moving){
+    parts.armL.rotation.z=Math.sin(walkTime)*0.5;
+    parts.armR.rotation.z=-Math.sin(walkTime)*0.5;
+    parts.legL.rotation.x=Math.sin(walkTime)*0.6;
+    parts.legR.rotation.x=-Math.sin(walkTime)*0.6;
+  } else {
+    parts.armL.rotation.z=THREE.MathUtils.lerp(parts.armL.rotation.z,0,0.1);
+    parts.armR.rotation.z=THREE.MathUtils.lerp(parts.armR.rotation.z,0,0.1);
+    parts.legL.rotation.x=THREE.MathUtils.lerp(parts.legL.rotation.x,0,0.1);
+    parts.legR.rotation.x=THREE.MathUtils.lerp(parts.legR.rotation.x,0,0.1);
+  }
 
   if(health<=0&&!gameOver){
     gameOver=true; document.getElementById('gameover-screen').style.display='flex';
