@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="fa">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>GTI — Grand Theft Indie</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: #0b0c10; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+    #canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 1; display: block; }
+    #ui { position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 10; pointer-events: none; }
+    .hud { position: absolute; pointer-events: auto; color: #fff; text-shadow: 0 0 6px #000; font-weight: 700; }
+    #hud-top-left { top: 20px; left: 20px; width: 260px; }
+    #hud-top-right { top: 20px; right: 20px; text-align: right; width: 300px; }
+    #hud-bottom-left { bottom: 20px; left: 20px; }
+    #hud-bottom-center { bottom: 20px; left: 50%; transform: translateX(-50%); }
+    .stat { margin: 6px 0; font-size: 16px; display: flex; justify-content: space-between; }
+    .stat .label { color: #88aaff; font-size: 13px; text-transform: uppercase; letter-spacing: 1px; }
+    .stat .value { color: #fff; font-size: 17px; font-family: 'Courier New', monospace; }
+    .wanted { color: #ff4444; font-size: 20px; font-weight: 900; text-transform: uppercase; letter-spacing: 2px; animation: blink .6s infinite alternate; }
+    @keyframes blink { from { opacity: .6; } to { opacity: 1; } }
+    #wanted-stars { font-size: 22px; color: #ff4444; text-shadow: 0 0 8px #ff0000; margin-top: 4px; }
+    .minimap { position: absolute; bottom: 20px; right: 20px; width: 170px; height: 170px; border: 2px solid rgba(0,255,255,.4); background: rgba(0,0,0,.55); box-shadow: 0 0 20px rgba(0,255,255,.25); pointer-events: none; }
+    #minimap-canvas { width: 100%; height: 100%; }
+    .minimap-label { position: absolute; bottom: 180px; right: 20px; color: #0ff; font-size: 13px; text-shadow: 0 0 6px #000; pointer-events: none; letter-spacing: 2px; }
+    .hint { position: absolute; bottom: 90px; left: 50%; transform: translateX(-50%); color: #cfc; font-size: 14px; text-align: center; text-shadow: 0 0 8px #000; pointer-events: none; opacity: .9; }
+    .crosshair { position: absolute; top: 50%; left: 50%; width: 24px; height: 24px; border: 2px solid #0f0; border-radius: 50%; transform: translate(-50%, -50%); pointer-events: none; z-index: 11; }
+    .crosshair::after { content:''; position: absolute; top: 50%; left: 50%; width: 4px; height: 4px; background: #0f0; border-radius: 50%; transform: translate(-50%, -50%); box-shadow: 0 0 8px #0f0; }
+    .msg { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); color: #fff; font-size: 42px; font-weight: 900; text-align: center; text-shadow: 0 0 20px #000, 0 0 40px rgba(0,255,255,.4); pointer-events: none; z-index: 20; display: none; white-space: pre-line; }
+    .msg.sub { font-size: 18px; font-weight: 400; margin-top: 18px; color: #ddd; text-shadow: 0 0 10px #000; }
+    .enter { position: absolute; top: 55%; left: 50%; transform: translate(-50%, -50%); color: #0f0; font-size: 16px; pointer-events: none; z-index: 11; display: none; text-shadow: 0 0 8px #000; animation: pulse 1.2s infinite alternate; }
+    @keyframes pulse { from { opacity:.5; } to { opacity:1; } }
+    #loading { position: absolute; inset: 0; background: #05070a; color: #0ff; display: flex; flex-direction: column; align-items: center; justify-content: center; z-index: 50; font-family: monospace; }
+    #loading bar { width: 320px; height: 6px; border: 1px solid #0ff; margin-top: 20px; position: relative; overflow: hidden; }
+    #loading fill { position: absolute; left: 0; top: 0; height: 100%; background: #0ff; width: 0%; transition: width .1s; box-shadow: 0 0 12px #0ff; }
+  </style>
+</head>
+<body>
+  <div id="canvas"></div>
+  <div id="ui">
+    <div id="hud-top-left" class="hud">
+      <div class="stat"><span class="label">pocket</span><span class="value" id="money">$0</span></div>
+      <div class="stat"><span class="label">health</span><span class="value" id="health">100</span></div>
+      <div class="stat"><span class="label">armor</span><span class="value" id="armor">0</span></div>
+      <div class="stat"><span class="label">wanted</span><span class="value wanted" id="wanted">0</span></div>
+      <div id="wanted-stars">★☆☆☆☆</div>
+      <div class="stat"><span class="label">weapon</span><span class="value" id="weapon">fist</span></div>
+      <div class="stat"><span class="label">ammo</span><span class="value" id="ammo">∞</span></div>
+    </div>
+    <div id="hud-top-right" class="hud">
+      <div class="stat" id="clock" style="font-size:18px;">12:00</div>
+      <div class="stat" id="fps" style="font-size:13px; color:#5a5;">60 fps</div>
+      <div id="street" style="font-size:14px; color:#aaa; margin-top:8px;">Downtown</div>
+    </div>
+    <div id="hud-bottom-left" class="hud">
+      <div id="enter-msg" class="enter">[E] inside car</div>
+    </div>
+    <div id="hud-bottom-center" class="hud">
+      <div id="mission" style="font-size:17px; color:#ffcc00; text-shadow:0 0 12px #000;"></div>
+    </div>
+    <div class="minimap-label">MINIMAP</div>
+    <div class="minimap"><canvas id="minimap-canvas"></canvas></div>
+    <div class="crosshair"></div>
+    <div class="hint" id="hint">WASD = move/drive  •  SPACE = handbrake/jump  •  SHIFT = sprint  •  MOUSE = look  •  CLICK = shoot/hit  •  E = enter car  •  F = fist weapon</div>
+    <div id="msg" class="msg">
+      <div class="sub">WELCOME TO SAN INDIE</div>
+    </div>
+  </div>
+  <div id="start-screen" class="msg" style="display:flex;">
+    <div style="text-align:center;">
+      <div style="font-size:56px;margin-bottom:12px;">GTI</div>
+      <div style="font-size:18px;color:#0ff;margin-bottom:24px;">Grand Theft Indie</div>
+      <div style="font-size:15px;color:#cfc;margin-bottom:30px;">WASD = move/drive • SPACE = jump/handbrake • SHIFT = sprint • Mouse = look</div>
+      <div style="font-size:15px;color:#cfc;margin-bottom:30px;">Left click = shoot • Right click = punch • E = enter car • 1-4 = weapon</div>
+      <button id="start-btn" style="padding:14px 32px;font-size:20px;background:#0ff;color:#000;border:none;border-radius:4px;cursor:pointer;font-weight:bold;">START GAME</button>
+    </div>
+  </div>
+  <div id="gameover-screen" class="msg" style="display:none;">
+    <div style="text-align:center;">
+      <div style="font-size:56px;color:#ff4444;margin-bottom:12px;">WASTED</div>
+      <div id="final-score" style="font-size:20px;color:#fff;margin-bottom:24px;">Score: 0</div>
+      <button id="restart-btn" style="padding:12px 28px;font-size:18px;background:#0ff;color:#000;border:none;border-radius:4px;cursor:pointer;font-weight:bold;">RESTART</button>
+    </div>
+  </div>
+  <div id="loading"><div>loading san indie...</div><bar><fill id="load-fill"></fill></bar></div>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
