@@ -312,6 +312,7 @@ function spawnBlood(pos,dir){
 
 /* ================= VEHICLES ================= */
 const vehicles=[], cops=[];
+let carId=0;
 function createCar(x,z,color,police=false){
   const g=new THREE.Group();
   const bodyM=new THREE.Mesh(new THREE.BoxGeometry(2,0.9,3.6),new THREE.MeshStandardMaterial({color}));
@@ -330,7 +331,7 @@ function createCar(x,z,color,police=false){
     const l2=new THREE.PointLight(0x0000ff,3,14); l2.position.set(0,1.92,0); g.add(l2);
   }
   g.position.set(x,0,z); scene.add(g);
-  const car={mesh:g,body:bodyM,police,plight:pl,pos:new THREE.Vector3(x,0,z),vel:new THREE.Vector3(),yaw:0,speed:0,driver:null,health:100,lastShoot:0};
+  const car={id:carId++,mesh:g,body:bodyM,police,plight:pl,pos:new THREE.Vector3(x,0,z),vel:new THREE.Vector3(),yaw:0,speed:0,driver:null,health:100,lastShoot:0};
   vehicles.push(car); return car;
 }
 for(let i=0;i<18;i++) createCar((Math.random()-0.5)*(CITY_BLOCKS*(BLOCK+STREET))*0.8,(Math.random()-0.5)*(CITY_BLOCKS*(BLOCK+STREET))*0.8, new THREE.Color(Math.random(),Math.random(),Math.random()).getHex(),false);
@@ -591,8 +592,21 @@ window.addEventListener('keydown',e=>{
 });
 window.addEventListener('keyup',e=>{keys[e.code]=false;});
 window.addEventListener('mousedown',e=>{
+  if(audioCtx) audioCtx.resume();
   if(e.button===0){ if(!pointerLocked) canvas.requestPointerLock(); else shoot(); }
   if(e.button===2){ if(!pointerLocked) canvas.requestPointerLock(); else melee(); }
+});
+document.getElementById('start-btn').addEventListener('click',()=>{
+  if(audioCtx) audioCtx.resume();
+  document.getElementById('start-screen').style.display='none';
+  gameStarted=true; canvas.requestPointerLock();
+});
+document.getElementById('restart-btn').addEventListener('click',()=>{
+  if(audioCtx) audioCtx.resume();
+  document.getElementById('gameover-screen').style.display='none';
+  health=100; armor=0; money=0; score=0; wanted=0;
+  playerPos.set(0,0.5,0); playerVel.set(0,0,0);
+  gameStarted=true; gameOver=false; updateHUD(); canvas.requestPointerLock();
 });
 window.addEventListener('mousemove',e=>{
   mouse.x=(e.clientX/window.innerWidth)*2-1; mouse.y=-(e.clientY/window.innerHeight)*2+1;
@@ -600,7 +614,10 @@ window.addEventListener('mousemove',e=>{
   playerYaw-=e.movementX*0.0022; playerPitch-=e.movementY*0.0022;
   playerPitch=Math.max(-Math.PI/2+0.05,Math.min(Math.PI/2-0.05,playerPitch));
 });
-document.addEventListener('pointerlockchange',()=>{pointerLocked=!!document.pointerLockElement;});
+document.addEventListener('pointerlockchange',()=>{
+  pointerLocked=!!document.pointerLockElement;
+  if(audioCtx) audioCtx.resume();
+});
 canvas.addEventListener('click',()=>{if(!pointerLocked&&gameStarted) canvas.requestPointerLock();});
 document.getElementById('start-btn').addEventListener('click',()=>{
   document.getElementById('start-screen').style.display='none';
