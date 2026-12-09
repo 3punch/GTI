@@ -578,7 +578,7 @@ function playHit(){ ensureAudio(); playTone(180,'square',0,0.12,0.12); }
 function playPickup(){ ensureAudio(); playTone(900,'sine',0,0.15,0.1); playTone(1200,'sine',0.1,0.15,0.1); }
 
 /* ================= INPUT ================= */
-const keys={}, mouse=new THREE.Vector2(), pointerLocked=false;
+const keys={}, mouse=new THREE.Vector2(); let pointerLocked=false;
 window.addEventListener('keydown',e=>{
   keys[e.code]=true;
   if(e.code==='KeyE') enterCar();
