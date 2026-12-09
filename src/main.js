@@ -94,7 +94,13 @@ const DamageShader = {
     varying vec2 vUv;
     void main(){
       vec4 c = texture2D(tDiffuse, vUv);
-      float vignette = 1.0 - 0.55*smoothstep(0.25,1.0,length(vUv-0.5));
+      // cinematic color grade: cool shadows, warm highlights
+      float lum = dot(c.rgb, vec3(0.299,0.587,0.114));
+      vec3 cool = vec3(0.7,0.8,1.0);
+      vec3 warm = vec3(1.0,0.85,0.7);
+      c.rgb = mix(c.rgb, mix(cool,warm,smoothstep(0.0,1.0,lum)), 0.35);
+      c.rgb *= 1.05;
+      float vignette = 1.0 - 0.6*smoothstep(0.25,1.0,length(vUv-0.5));
       c.rgb *= vignette;
       if (health < 0.45){
         float pulse = 0.5+0.5*sin(time*12.0);
@@ -126,12 +132,30 @@ ground.rotation.x = -Math.PI/2; ground.receiveShadow = true; scene.add(ground);
 
 function buildStreets(){
   const half = (CITY_BLOCKS*(BLOCK+STREET))/2;
+  const puddles=[];
   for(let i=0;i<=CITY_BLOCKS;i++){
     const pos=i*(BLOCK+STREET)-half;
     const s1=new THREE.Mesh(new THREE.PlaneGeometry(STREET,CITY_BLOCKS*(BLOCK+STREET)),streetMat);
     s1.rotation.x=-Math.PI/2; s1.position.set(pos,0.01,0); s1.receiveShadow=true; scene.add(s1);
     const s2=new THREE.Mesh(new THREE.PlaneGeometry(CITY_BLOCKS*(BLOCK+STREET),STREET),streetMat);
     s2.rotation.x=-Math.PI/2; s2.position.set(0,0.01,pos); s2.receiveShadow=true; scene.add(s2);
+    // puddles on streets (reflective patches)
+    for(let p=0;p<6;p++){
+      const px=(Math.random()-0.5)*STREET;
+      const pz=(Math.random()-0.5)*(CITY_BLOCKS*(BLOCK+STREET));
+      const pud=new THREE.Mesh(new THREE.PlaneGeometry(2+Math.random()*3,2+Math.random()*3),new THREE.MeshStandardMaterial({color:0x050a12,roughness:0.08,metalness:0.9,transparent:true,opacity:0.7}));
+      pud.rotation.x=-Math.PI/2;
+      pud.position.set(pos+px,0.015,pz);
+      pud.receiveShadow=true;
+      scene.add(pud); puddles.push(pud);
+      const px2=(Math.random()-0.5)*STREET;
+      const pz2=(Math.random()-0.5)*(CITY_BLOCKS*(BLOCK+STREET));
+      const pud2=new THREE.Mesh(new THREE.PlaneGeometry(2+Math.random()*3,2+Math.random()*3),new THREE.MeshStandardMaterial({color:0x050a12,roughness:0.08,metalness:0.9,transparent:true,opacity:0.7}));
+      pud2.rotation.x=-Math.PI/2;
+      pud2.position.set(px2,0.015,pos+pz2);
+      pud2.receiveShadow=true;
+      scene.add(pud2); puddles.push(pud2);
+    }
   }
 }
 buildStreets();
@@ -415,7 +439,8 @@ function shoot(){
   playGunshot();
   if(weapon.ammo!==Infinity){ if(ammo<=0) return; ammo--; }
   const dir=new THREE.Vector3(); camera.getWorldDirection(dir);
-  const start=playerPos.clone().add(new THREE.Vector3(0,1.5,0));
+  // drive-by: shoot from car position if inside vehicle
+  const start=inCar&&currentCar? currentCar.pos.clone().add(new THREE.Vector3(0,1.2,0)) : playerPos.clone().add(new THREE.Vector3(0,1.5,0));
   muzzleFlash.position.copy(start).add(dir.clone().multiplyScalar(1.3)); muzzleFlash.visible=true;
   setTimeout(()=>muzzleFlash.visible=false,55);
   spawnParticles(start,2,0xffaa00,0.2,1.2,0);
