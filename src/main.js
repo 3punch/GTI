@@ -721,8 +721,9 @@ let lastTime=performance.now();
 let frames=0, fpsTime=performance.now(), currentFPS=60;
 function animate(){
   requestAnimationFrame(animate);
-  if(!gameStarted||gameOver){ composer.render(); return; }
-  const dt=Math.min(0.05,clock.getDelta());
+  try{
+    if(!gameStarted||gameOver){ composer.render(); return; }
+    const dt=Math.min(0.05,clock.getDelta());
   const now=performance.now();
   const fdt=Math.min(0.05,(now-lastTime)/1000); lastTime=now;
   frames++;
@@ -840,8 +841,8 @@ function animate(){
 
   camera.position.lerp(camTarget,0.11);
   if(cameraShake>0){
-    camera.position.x+(Math.random()-0.5)*cameraShake*6;
-    camera.position.y+(Math.random()-0.5)*cameraShake*6;
+    camera.position.x+=(Math.random()-0.5)*cameraShake*6;
+    camera.position.y+=(Math.random()-0.5)*cameraShake*6;
   }
   camera.lookAt(playerPos.x+(Math.random()-0.5)*cameraShake*3, playerPos.y+(inCar?0.6:1.6)+(Math.random()-0.5)*cameraShake*3, playerPos.z+(Math.random()-0.5)*cameraShake*3);
 
@@ -849,6 +850,11 @@ function animate(){
   damagePass.uniforms.health.value=health/100;
   damagePass.uniforms.wanted.value=wanted;
   composer.render();
+  }catch(e){
+    console.error('GTI animate error:', e);
+    const el=document.getElementById('loading');
+    if(el){ el.style.opacity='0'; setTimeout(()=>el.remove(),400); }
+  }
 }
 let camTarget=new THREE.Vector3();
 function targetCamera(pos,yaw,driving){
