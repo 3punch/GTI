@@ -7,7 +7,7 @@
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
     html, body { width: 100%; height: 100%; overflow: hidden; background: #0b0c10; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
-    #canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 1; display: block; }
+    #canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 1; display: block; pointer-events: auto; }
     #ui { position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 10; pointer-events: none; }
     .hud { position: absolute; pointer-events: auto; color: #fff; text-shadow: 0 0 6px #000; font-weight: 700; }
     #start-screen, #gameover-screen { pointer-events: auto; }
@@ -29,6 +29,8 @@
     .crosshair { position: absolute; top: 50%; left: 50%; width: 24px; height: 24px; border: 2px solid #0f0; border-radius: 50%; transform: translate(-50%, -50%); pointer-events: none; z-index: 11; }
     .crosshair::after { content:''; position: absolute; top: 50%; left: 50%; width: 4px; height: 4px; background: #0f0; border-radius: 50%; transform: translate(-50%, -50%); box-shadow: 0 0 8px #0f0; }
     .msg { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); color: #fff; font-size: 42px; font-weight: 900; text-align: center; text-shadow: 0 0 20px #000, 0 0 40px rgba(0,255,255,.4); pointer-events: none; z-index: 20; display: none; white-space: pre-line; }
+    #start-screen, #gameover-screen { pointer-events: auto; }
+    #start-screen button, #gameover-screen button { pointer-events: auto; }
     .msg.sub { font-size: 18px; font-weight: 400; margin-top: 18px; color: #ddd; text-shadow: 0 0 10px #000; }
     .enter { position: absolute; top: 55%; left: 50%; transform: translate(-50%, -50%); color: #0f0; font-size: 16px; pointer-events: none; z-index: 11; display: none; text-shadow: 0 0 8px #000; animation: pulse 1.2s infinite alternate; }
     @keyframes pulse { from { opacity:.5; } to { opacity:1; } }

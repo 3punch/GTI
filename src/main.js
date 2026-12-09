@@ -596,18 +596,6 @@ window.addEventListener('mousedown',e=>{
   if(e.button===0){ if(!pointerLocked) canvas.requestPointerLock(); else shoot(); }
   if(e.button===2){ if(!pointerLocked) canvas.requestPointerLock(); else melee(); }
 });
-document.getElementById('start-btn').addEventListener('click',()=>{
-  if(audioCtx) audioCtx.resume();
-  document.getElementById('start-screen').style.display='none';
-  gameStarted=true; canvas.requestPointerLock();
-});
-document.getElementById('restart-btn').addEventListener('click',()=>{
-  if(audioCtx) audioCtx.resume();
-  document.getElementById('gameover-screen').style.display='none';
-  health=100; armor=0; money=0; score=0; wanted=0;
-  playerPos.set(0,0.5,0); playerVel.set(0,0,0);
-  gameStarted=true; gameOver=false; updateHUD(); canvas.requestPointerLock();
-});
 window.addEventListener('mousemove',e=>{
   mouse.x=(e.clientX/window.innerWidth)*2-1; mouse.y=-(e.clientY/window.innerHeight)*2+1;
   if(!pointerLocked) return;
@@ -619,15 +607,18 @@ document.addEventListener('pointerlockchange',()=>{
   if(audioCtx) audioCtx.resume();
 });
 canvas.addEventListener('click',()=>{if(!pointerLocked&&gameStarted) canvas.requestPointerLock();});
+canvas.style.pointerEvents='none';
 document.getElementById('start-btn').addEventListener('click',()=>{
+  if(audioCtx) audioCtx.resume();
   document.getElementById('start-screen').style.display='none';
-  gameStarted=true; canvas.requestPointerLock();
+  gameStarted=true; canvas.style.pointerEvents='auto'; canvas.requestPointerLock();
 });
 document.getElementById('restart-btn').addEventListener('click',()=>{
+  if(audioCtx) audioCtx.resume();
   document.getElementById('gameover-screen').style.display='none';
   health=100; armor=0; money=0; score=0; wanted=0;
   playerPos.set(0,0.5,0); playerVel.set(0,0,0);
-  gameStarted=true; gameOver=false; updateHUD(); canvas.requestPointerLock();
+  gameStarted=true; gameOver=false; updateHUD(); canvas.style.pointerEvents='auto'; canvas.requestPointerLock();
 });
 window.addEventListener('resize',()=>{
   camera.aspect=window.innerWidth/window.innerHeight; camera.updateProjectionMatrix();
