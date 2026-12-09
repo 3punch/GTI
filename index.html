@@ -84,5 +84,12 @@
   </div>
   <div id="loading"><div>loading san indie...</div><bar><fill id="load-fill"></fill></bar></div>
   <script type="module" src="/src/main.js"></script>
+  <!-- Fallback: remove loading screen even if main.js fails -->
+  <script>
+    setTimeout(()=>{
+      const el=document.getElementById('loading');
+      if(el){ el.style.opacity='0'; setTimeout(()=>el.remove(),400); }
+    },3000);
+  </script>
 </body>
 </html>
