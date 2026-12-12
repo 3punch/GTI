@@ -1,6 +1,10 @@
 import * as THREE from 'three';
-import { createWorld, BLOCKS, CELL, HALF, ROAD } from './game/world.js';
-import { makePerson, animatePerson, makeCar, makeWeapons, setPersonWeapon } from './game/actors.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { createWorld, BLOCKS, CELL, HALF, ROAD, SKY, SUN_DIRECTION } from './game/world.js';
+import { makePerson, animatePerson, makeCar, makeWeapons, setPersonWeapon, CAR_STYLES } from './game/actors.js';
 import { unlockAudio, playEffect } from './game/audio.js';
 
 const $ = id => document.getElementById(id);
@@ -11,16 +15,44 @@ renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
 renderer.setSize(innerWidth, innerHeight);
 renderer.outputColorSpace=THREE.SRGBColorSpace;
 renderer.toneMapping=THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure=1.15;
+renderer.toneMappingExposure=1.1;
+renderer.shadowMap.enabled=true;
+renderer.shadowMap.type=THREE.PCFSoftShadowMap;
 const scene=new THREE.Scene();
-scene.background=new THREE.Color(0x94c8d8);
-scene.fog=new THREE.Fog(0x94c8d8,200,480);
-const camera=new THREE.PerspectiveCamera(55,innerWidth/innerHeight,.2,650);
-scene.add(new THREE.HemisphereLight(0xd5edff,0x8d8066,2));
-const sunlight=new THREE.DirectionalLight(0xffe2b5,2.1);
-sunlight.position.set(-65,100,-45); scene.add(sunlight);
+scene.background=SKY.horizon.clone();
+scene.fog=new THREE.Fog(SKY.horizon.clone(),190,520);
+const camera=new THREE.PerspectiveCamera(58,innerWidth/innerHeight,.3,950);
+scene.add(new THREE.HemisphereLight(0xcfe2f5,0x9a8b70,1.45));
+scene.add(new THREE.AmbientLight(0xffd9b0,0.42));
+const sunlight=new THREE.DirectionalLight(0xffe3b8,2.5);
+sunlight.position.copy(SUN_DIRECTION).multiplyScalar(140);
+sunlight.castShadow=true;
+sunlight.shadow.mapSize.set(2048,2048);
+sunlight.shadow.camera.near=20;
+sunlight.shadow.camera.far=400;
+sunlight.shadow.camera.left=-85;
+sunlight.shadow.camera.right=85;
+sunlight.shadow.camera.top=85;
+sunlight.shadow.camera.bottom=-85;
+sunlight.shadow.bias=-0.0004;
+sunlight.shadow.normalBias=0.45;
+sunlight.shadow.camera.updateProjectionMatrix();
+scene.add(sunlight); scene.add(sunlight.target);
+const skyFill=new THREE.DirectionalLight(0x9dc4e0,.18);
+skyFill.position.set(70,50,90); scene.add(skyFill);
 const world=createWorld(scene);
-const player=makePerson();
+let composer=null, bloomPass=null;
+try{
+  composer=new EffectComposer(renderer);
+  composer.addPass(new RenderPass(scene,camera));
+  bloomPass=new UnrealBloomPass(new THREE.Vector2(innerWidth,innerHeight),.3,.55,.86);
+  composer.addPass(bloomPass);
+  composer.addPass(new OutputPass());
+}catch(error){
+  console.warn('Post-processing is not available; rendering directly.',error);
+  composer=null;
+}
+const player=makePerson(0xe9a65e,0xb67d5a,0x35424d,0x2a2320,{sleeves:'short'});
 const weaponHolder=makeWeapons();player.add(weaponHolder);scene.add(player);
 const mm=$('minimap-canvas'); mm.width=170; mm.height=170;
 const map=mm.getContext('2d');
@@ -37,25 +69,31 @@ const muzzle=new THREE.Mesh(new THREE.OctahedronGeometry(.2),new THREE.MeshBasic
 muzzle.visible=false;scene.add(muzzle);
 let pointerLocked=false, pointerUnavailable=false, lastFrame=performance.now(), elapsed=0, fpsFrames=0, fpsClock=0;
 
-function carAt(x,z,color,kind='traffic',axis=0,direction=1){
-  const mesh=makeCar(color,kind==='police'); mesh.position.set(x,0,z); scene.add(mesh);
+let carStyleSeed=0;
+function carAt(x,z,color,kind='traffic',axis=0,direction=1,style){
+  const look=style||CAR_STYLES[(carStyleSeed++)%CAR_STYLES.length];
+  const mesh=makeCar(color,kind==='police',look); mesh.position.set(x,0,z); scene.add(mesh);
   const car={mesh,pos:new THREE.Vector3(x,0,z),yaw:axis?Math.PI/2:0,speed:0,kind,axis,direction,shootTimer:2,health:100,impactCooldown:0};
   if(direction<0) car.yaw+=Math.PI;
   mesh.rotation.y=car.yaw; cars.push(car); if(kind==='police') cops.push(car); return car;
 }
 function spawnActors(){
   const start=carAt(0,4.5,0xd7804e,'parked'); start.yaw=0;
-  const palette=[0xc56b54,0x638a98,0xdbc49a,0x718879,0x5c6b7b,0xdeb161];
-  for(let i=0;i<12;i++){
+  const palette=[0xc9c4b6,0x7d8a7c,0x9b3f36,0x2f3d4a,0xd9a24a,0x587a8a,0x3f5548];
+  for(let i=0;i<16;i++){
     const axis=i%2, direction=i%4<2?1:-1;
     const lane=-HALF+(1+(i%5))*CELL+direction*2.6;
     const along=-HALF+25+((i*47)% (HALF*2-50));
     const car=carAt(axis?along:lane,axis?lane:along,palette[i%palette.length],'traffic',axis,direction); car.speed=10+i%4;
   }
-  for(let i=0;i<18;i++){
+  const shirts=[0x9d7067,0xe1ae72,0x7c9690,0x708399,0xc9b69d,0xb2503f,0x3d5560,0xdcc79a];
+  const pants=[0x35424d,0x2b2f36,0x5b5346,0x6f7a70,0x3f4a63];
+  const skins=[0xc6906a,0x91644d,0xd9ac87,0x7d5238];
+  const looks=[{hat:'cap',sleeves:'short'},{sleeves:'long'},{hat:'bandana',sleeves:'short',shorts:true},{sleeves:'vest',shorts:true,height:.95},{hat:'cap',sleeves:'short',shorts:true,height:1.05},{sleeves:'long',height:.92},{hat:'cap',height:1.03},{sleeves:'short'}];
+  for(let i=0;i<24;i++){
     const p=world.randomRoad();
-    // Offset from the road centre so pedestrians and cars share the city naturally.
-    const mesh=makePerson([0x9d7067,0xe1ae72,0x7c9690,0x708399,0xc9b69d][i%5],[0xc6906a,0x91644d,0xd9ac87][i%3]);
+    const look={...looks[i%looks.length],hatColor:[0x2a3a52,0x8d2b2b,0x2f4a34,0xb8b2a2][i%4]};
+    const mesh=makePerson(shirts[i%shirts.length],skins[i%skins.length],pants[i%pants.length],0x2a2320,look);
     mesh.position.copy(p); scene.add(mesh);
     pedestrians.push({mesh,pos:p,yaw:i*2.1,walk:Math.random()*8,turn:1+Math.random()*4,alive:true});
   }
@@ -286,6 +324,7 @@ function drawMap(){
 }
 function update(dt){
   elapsed+=dt;state.lastShot=Math.min(state.lastShot,elapsed);state.damageFlash=Math.max(0,state.damageFlash-dt);
+  world.update?.(dt);
   tracerLife-=dt;if(tracerLife<=0){tracer.visible=false;muzzle.visible=false;$('crosshair').classList.remove('fired');}
   if(mouseFiring && state.weapon===3)shoot();
   updateTraffic(dt);updatePolice(dt);updatePickups(dt);updateMission(dt);
@@ -320,7 +359,7 @@ function update(dt){
     state.verticalVelocity-=18*dt; state.position.y=Math.max(0,state.position.y+state.verticalVelocity*dt);
     if(state.position.y===0 && state.verticalVelocity<0)state.verticalVelocity=0;
     player.position.copy(state.position);player.rotation.y=state.yaw;weaponHolder.rotation.x=-state.pitch;
-    if(state.weapon>0) player.userData.limbs[0].rotation.x=-1.1-state.pitch;
+    if(state.weapon>0) player.userData.limbs[0].rotation.x=-1.25-state.pitch;
   }
   const yaw=state.inCar?state.car.yaw:state.yaw;
   const distance=state.inCar?9:7.5;
@@ -332,12 +371,19 @@ function update(dt){
   camera.position.lerp(cameraTarget,1-Math.exp(-5*dt));
   const lookDistance=state.inCar?10:18;
   cameraLook.set(state.position.x+Math.sin(yaw)*lookDistance,state.position.y+1.3+(state.inCar?0:Math.tan(state.pitch)*lookDistance),state.position.z+Math.cos(yaw)*lookDistance); camera.lookAt(cameraLook);
+  // Keep the shadow frustum centred on the player.
+  sunlight.target.position.set(state.position.x,0,state.position.z);
+  sunlight.position.set(
+    state.position.x+SUN_DIRECTION.x*140,
+    SUN_DIRECTION.y*140,
+    state.position.z+SUN_DIRECTION.z*140
+  );
   updateHUD();drawMap();
 }
 function frame(now){
-  requestAnimationFrame(frame);const dt=Math.min((now-lastFrame)/1000,.05);lastFrame=now;
+  requestAnimationFrame(frame);const dt=Math.min(Math.max((now-lastFrame)/1000,0),.05);lastFrame=now;
   if(!state.started||state.over) return;
-  try {update(dt);renderer.render(scene,camera);fpsFrames++;fpsClock+=Math.min((now-(frame.previous||now))/1000,1);frame.previous=now;if(fpsClock>=1){$('fps').textContent=Math.round(fpsFrames/fpsClock)+' fps';fpsClock=0;fpsFrames=0;}}
+  try {update(dt);if(composer)composer.render();else renderer.render(scene,camera);fpsFrames++;fpsClock+=Math.min((now-(frame.previous||now))/1000,1);frame.previous=now;if(fpsClock>=1){$('fps').textContent=Math.round(fpsFrames/fpsClock)+' fps';fpsClock=0;fpsFrames=0;}}
   catch(error){console.error('Game loop failed:',error);state.over=true;$('final-score').textContent='مشکلی در اجرای بازی پیش آمد. دوباره تلاش کن.';document.body.classList.add('menu-open');$('gameover-screen').style.display='flex';}
 }
 function selectWeapon(index){state.weapon=index;setPersonWeapon(weaponHolder,index);updateHUD();}
@@ -361,7 +407,7 @@ window.addEventListener('mousedown',event=>{
 window.addEventListener('mousemove',event=>{if(!pointerLocked&&!(pointerUnavailable&&event.buttons))return;if(state.inCar)return;state.yaw-=event.movementX*.0022;state.pitch=THREE.MathUtils.clamp(state.pitch-event.movementY*.002,-.7,.7);});
 document.addEventListener('pointerlockchange',()=>{pointerLocked=document.pointerLockElement===canvas;if(!pointerLocked)mouseFiring=false;});
 window.addEventListener('contextmenu',event=>{if(event.target===canvas)event.preventDefault();});
-window.addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});
+window.addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);composer?.setSize(innerWidth,innerHeight);bloomPass?.setSize(innerWidth,innerHeight);});
 function start(){unlockAudio();reset();state.started=true;lastFrame=performance.now();document.body.classList.remove('menu-open');$('start-screen').style.display='none';$('gameover-screen').style.display='none';lockPointer();}
 document.querySelectorAll('[data-weapon]').forEach(button=>button.addEventListener('click',()=>{if(state.started&&!state.over)selectWeapon(Number(button.dataset.weapon));}));
 $('start-btn').addEventListener('click',start);$('restart-btn').addEventListener('click',start);
