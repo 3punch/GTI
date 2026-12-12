@@ -20,8 +20,8 @@ renderer.shadowMap.enabled=true;
 renderer.shadowMap.type=THREE.PCFSoftShadowMap;
 const scene=new THREE.Scene();
 scene.background=SKY.horizon.clone();
-scene.fog=new THREE.Fog(SKY.horizon.clone(),190,520);
-const camera=new THREE.PerspectiveCamera(58,innerWidth/innerHeight,.3,950);
+scene.fog=new THREE.Fog(SKY.horizon.clone(),400,2000);
+const camera=new THREE.PerspectiveCamera(58,innerWidth/innerHeight,.3,2400);
 scene.add(new THREE.HemisphereLight(0xcfe2f5,0x9a8b70,1.45));
 scene.add(new THREE.AmbientLight(0xffd9b0,0.42));
 const sunlight=new THREE.DirectionalLight(0xffe3b8,2.5);
@@ -80,7 +80,7 @@ function carAt(x,z,color,kind='traffic',axis=0,direction=1,style){
 function spawnActors(){
   const start=carAt(0,4.5,0xd7804e,'parked'); start.yaw=0;
   const palette=[0xc9c4b6,0x7d8a7c,0x9b3f36,0x2f3d4a,0xd9a24a,0x587a8a,0x3f5548];
-  for(let i=0;i<16;i++){
+  for(let i=0;i<26;i++){
     const axis=i%2, direction=i%4<2?1:-1;
     const lane=-HALF+(1+(i%5))*CELL+direction*2.6;
     const along=-HALF+25+((i*47)% (HALF*2-50));
@@ -90,7 +90,7 @@ function spawnActors(){
   const pants=[0x35424d,0x2b2f36,0x5b5346,0x6f7a70,0x3f4a63];
   const skins=[0xc6906a,0x91644d,0xd9ac87,0x7d5238];
   const looks=[{hat:'cap',sleeves:'short'},{sleeves:'long'},{hat:'bandana',sleeves:'short',shorts:true},{sleeves:'vest',shorts:true,height:.95},{hat:'cap',sleeves:'short',shorts:true,height:1.05},{sleeves:'long',height:.92},{hat:'cap',height:1.03},{sleeves:'short'}];
-  for(let i=0;i<24;i++){
+  for(let i=0;i<36;i++){
     const p=world.randomRoad();
     const look={...looks[i%looks.length],hatColor:[0x2a3a52,0x8d2b2b,0x2f4a34,0xb8b2a2][i%4]};
     const mesh=makePerson(shirts[i%shirts.length],skins[i%skins.length],pants[i%pants.length],0x2a2320,look);
@@ -292,13 +292,13 @@ function updateHUD(){
   $('speed').style.display=state.inCar?'block':'none';
   $('speed-value').textContent=state.inCar?Math.round(Math.abs(state.car.speed)*3.6):0;
   $('car-health').textContent=state.inCar?`خودرو ${Math.ceil(state.car.health)}٪`:'';
-  $('street').textContent=state.inCar?'SAN INDIE  /  DRIVING':'SAN INDIE  /  ON FOOT';
+  $('street').textContent=`${world.streetNameAt(state.position.x,state.position.z)}  ·  ${state.inCar?'DRIVING':'ON FOOT'}`;
   const gameMinutes=(8*60+Math.floor(elapsed*2))%(24*60);
   $('clock').textContent=String(Math.floor(gameMinutes/60)).padStart(2,'0')+':'+String(gameMinutes%60).padStart(2,'0');
   document.body.classList.toggle('damaged',state.damageFlash>0);
 }
 function drawMap(){
-  const size=170,range=105,center=85,scale=(size-14)/(2*range);
+  const size=170,range=165,center=85,scale=(size-14)/(2*range);
   map.clearRect(0,0,size,size);map.fillStyle='#142825';map.fillRect(0,0,size,size);
   map.save();map.beginPath();map.rect(0,0,size,size);map.clip();
   map.strokeStyle='#6d8272';map.lineWidth=ROAD*scale;
@@ -320,6 +320,11 @@ function drawMap(){
   }
   if(state.mission){const x=center+(state.mission.target.x-state.position.x)*scale,z=center+(state.mission.target.z-state.position.z)*scale;map.fillStyle=state.mission.phase==='pickup'?'#70d9cf':'#f8c16c';map.beginPath();map.arc(THREE.MathUtils.clamp(x,5,size-5),THREE.MathUtils.clamp(z,5,size-5),4,0,Math.PI*2);map.fill();}
   for(const c of cops){map.fillStyle='#f36d62';map.beginPath();map.arc(center+(c.pos.x-state.position.x)*scale,center+(c.pos.z-state.position.z)*scale,3,0,Math.PI*2);map.fill();}
+  for(const place of world.landmarks){
+    const x=center+(place.x-state.position.x)*scale,z=center+(place.z-state.position.z)*scale;
+    if(x<6||x>size-6||z<6||z>size-6)continue;
+    map.fillStyle='#f4efe0';map.beginPath();map.moveTo(x,z-5);map.lineTo(x+4,z);map.lineTo(x,z+5);map.lineTo(x-4,z);map.closePath();map.fill();
+  }
   map.translate(center,center);map.rotate(-state.yaw);map.fillStyle='#f7f4e8';map.beginPath();map.moveTo(0,7);map.lineTo(-4,-5);map.lineTo(4,-5);map.closePath();map.fill();map.restore();
 }
 function update(dt){
