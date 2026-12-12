@@ -219,9 +219,10 @@ export function makeCar(color = 0xd58358, police = false, style = 'sedan') {
 
   // Body parts are merged per material, so each car costs a handful of draw calls.
   const buckets = new Map();
-  const add = (materialRef, sx, sy, sz, x, y, z, radius = 0.06) => {
+  const add = (materialRef, sx, sy, sz, x, y, z, radius = 0.06, rotX = 0) => {
     let geometry = shape(sx, sy, sz, radius).clone();
     if (geometry.index) geometry = geometry.toNonIndexed();
+    if (rotX) geometry.rotateX(rotX);
     geometry.translate(x, y, z);
     if (!buckets.has(materialRef)) buckets.set(materialRef, []);
     buckets.get(materialRef).push(geometry);
@@ -258,8 +259,15 @@ export function makeCar(color = 0xd58358, police = false, style = 'sedan') {
   // Cabin: a narrower glasshouse under a wider painted roof.
   add(glass, W - 0.45, CH, CL, 0, RIDE + BH / 2 + CH / 2, CZ, 0.12);
   add(paint, W - 0.5, 0.14, CL + 0.05, 0, ROOF, CZ, 0.03);
-  add(glass, W - 0.57, CH - 0.04, 0.13, 0, RIDE + BH / 2 + CH / 2, cabinFront, 0.05);
-  add(glass, W - 0.59, CH - 0.08, 0.13, 0, RIDE + BH / 2 + CH / 2, cabinBack, 0.05);
+  // Windscreens are raked, not upright: front leans back, rear leans forward.
+  add(glass, W - 0.55, CH * 1.02, 0.1, 0, RIDE + BH / 2 + CH * 0.5, cabinFront - 0.06, 0.04, -0.44);
+  if (style === 'van') {
+    add(glass, W - 0.59, CH - 0.08, 0.13, 0, RIDE + BH / 2 + CH / 2, cabinBack, 0.05);
+    add(trim, 0.05, CH + 0.02, 0.06, 0, RIDE + BH / 2 + CH / 2, cabinBack - 0.06, 0.01);
+    for (const side of [-1, 1]) add(chrome, 0.16, 0.05, 0.05, side * 0.24, RIDE + 0.06, cabinBack - 0.08, 0.02);
+  } else {
+    add(glass, W - 0.58, CH * 1.05, 0.1, 0, RIDE + BH / 2 + CH * 0.5, cabinBack + 0.07, 0.04, style === 'sport' || style === 'coupe' ? 0.5 : 0.34);
+  }
   // Window pillars.
   for (const side of [-1, 1]) {
     add(paint, 0.12, CH + 0.02, 0.14, side * (W - 0.5) / 2, RIDE + BH / 2 + CH / 2, CZ, 0.03);
@@ -276,16 +284,36 @@ export function makeCar(color = 0xd58358, police = false, style = 'sedan') {
     add(trim, 0.16, 0.5, WR * 2.2, side * (W / 2 - 0.04), RIDE - 0.08, -WZ, 0.08);
     add(chrome, 0.03, 0.08, L * 0.72, side * (W / 2 + 0.02), RIDE - 0.06, 0, 0.01);
   }
-  // Lights, grille, plate and exhaust.
+  // Front: headlights, grille, plate.
   for (const side of [-1, 1]) {
     add(headlightMaterial, 0.44, 0.17, 0.08, side * 0.68, RIDE + 0.07, nose + 0.01, 0.03);
-    add(taillightMaterial, 0.46, 0.17, 0.08, side * 0.66, RIDE + 0.09, tail - 0.01, 0.03);
   }
   add(trim, 0.8, 0.19, 0.06, 0, RIDE + 0.05, nose + 0.02, 0.03);
   for (let i = 0; i < 3; i++) add(chrome, 0.9, 0.03, 0.06, 0, RIDE + i * 0.08, nose + 0.03, 0.01);
   add(plateMaterial, 0.7, 0.2, 0.04, 0, RIDE - 0.12, nose + 0.05, 0.02);
-  add(trim, 0.1, 0.1, 0.14, 0.5, RIDE - 0.26, tail + 0.03, 0.03);
-  add(trim, 0.1, 0.1, 0.14, -0.5, RIDE - 0.26, tail + 0.03, 0.03);
+
+  // Rear: a recessed lamp panel, a tailgate or trunk lid, a plate and exhausts.
+  const LAMP = {
+    sedan: [0.46, 0.18], coupe: [0.5, 0.15], van: [0.24, 0.44], pickup: [0.34, 0.32], sport: [0.54, 0.13],
+  }[style] || [0.46, 0.18];
+  add(trim, W - 0.14, 0.32, 0.05, 0, RIDE + 0.1, tail - 0.005, 0.03);
+  for (const side of [-1, 1]) {
+    add(taillightMaterial, LAMP[0], LAMP[1], 0.08, side * (W / 2 - LAMP[0] / 2 - 0.1), RIDE + 0.1, tail - 0.03, 0.02);
+  }
+  add(trim, 0.74, 0.3, 0.06, 0, RIDE - 0.16, tail - 0.01, 0.02);
+  add(plateMaterial, 0.66, 0.22, 0.04, 0, RIDE - 0.16, tail - 0.05, 0.02);
+  add(chrome, W - 1.5, 0.04, 0.05, 0, RIDE + 0.1, tail - 0.01, 0.01);
+  add(trim, W + 0.02, 0.19, 0.4, 0, RIDE - 0.18, tail + 0.11, 0.07);
+  for (const side of [-1, 1]) add(chrome, 0.14, 0.1, 0.12, side * 0.44, RIDE - 0.3, tail + 0.12, 0.04);
+  if (style === 'sport') {
+    for (const side of [-1, 1]) add(trim, 0.07, 0.2, 0.07, side * (W / 2 - 0.45), deck + 0.14, cabinBack - TRUNK + 0.24, 0.02);
+    add(paint, W - 0.55, 0.07, 0.34, 0, deck + 0.27, cabinBack - TRUNK + 0.24, 0.03);
+  } else if (style === 'coupe') {
+    add(paint, W - 0.5, 0.08, 0.2, 0, deck + 0.11, cabinBack - TRUNK + 0.16, 0.03);
+  } else if (style === 'pickup') {
+    add(paint, W - 0.16, 0.52, 0.07, 0, deck + 0.16, tail + 0.05, 0.03);
+    add(chrome, 0.56, 0.06, 0.05, 0, deck + 0.32, tail + 0.01, 0.02);
+  }
   // Roof rack for vans, open cargo bed for pickups.
   if (style === 'van') {
     for (const side of [-1, 1]) add(trim, 0.08, 0.08, CL + 0.6, side * (W - 0.5) / 2, ROOF + 0.28, CZ, 0.02);

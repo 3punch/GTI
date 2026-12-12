@@ -265,6 +265,84 @@ const SHOP_SIGNS = [
   { text: 'AUTO', glow: '#8fd1ff' },
   { text: '24/7', glow: '#ffb56b' },
 ];
+// Ground-floor shops: warm interiors behind aluminium frames, four looks.
+const SHOPFRONT_LOOKS = [
+  { top: '#ffe3b0', mid: '#e7b87c', bottom: '#9a7040' },
+  { top: '#f2f7ea', mid: '#cfdcc2', bottom: '#7d8c74' },
+  { top: '#dce8f0', mid: '#a9c2d2', bottom: '#5d7383' },
+  { top: '#cfd5d2', mid: '#a9b1ad', bottom: '#6d7673' },
+];
+function makeShopfrontTexture(variant) {
+  const look = SHOPFRONT_LOOKS[variant % SHOPFRONT_LOOKS.length];
+  return makeTexture(256, 160, (context, width, height) => {
+    const rand = seeded(613 + variant * 91);
+    context.fillStyle = '#232a2c';
+    context.fillRect(0, 0, width, height);
+    if (variant === 3) {
+      // Roller shutter: horizontal slats over a heavy handle rail.
+      for (let y = 12; y < height - 18; y += 9) {
+        context.fillStyle = y % 18 ? look.mid : look.top;
+        context.fillRect(10, y, width - 20, 7);
+      }
+      context.fillStyle = look.bottom;
+      context.fillRect(10, height - 24, width - 20, 9);
+      return;
+    }
+    const panes = 4, gap = 7, outer = 10;
+    const paneWidth = (width - outer * 2 - gap * (panes - 1)) / panes;
+    for (let pane = 0; pane < panes; pane++) {
+      const x = outer + pane * (paneWidth + gap);
+      const y = 10, h = height - 34;
+      const grad = context.createLinearGradient(0, y, 0, y + h);
+      grad.addColorStop(0, look.top);
+      grad.addColorStop(0.55, look.mid);
+      grad.addColorStop(1, look.bottom);
+      context.fillStyle = grad;
+      context.fillRect(x, y, paneWidth, h);
+      // Shelves with goods, and a customer silhouette in some panes.
+      for (let shelf = 0; shelf < 3; shelf++) {
+        const sy = y + h * (0.34 + shelf * 0.2);
+        context.fillStyle = 'rgba(70,52,34,.3)';
+        context.fillRect(x + 2, sy, paneWidth - 4, 2);
+        for (let item = 0; item < 4; item++) {
+          context.fillStyle = `rgba(60,44,30,${(0.22 + rand() * 0.3).toFixed(2)})`;
+          context.fillRect(x + 4 + item * (paneWidth - 8) / 4, sy - 6, 3 + rand() * 4, 6);
+        }
+      }
+      if (rand() < 0.5) {
+        context.fillStyle = 'rgba(45,36,30,.45)';
+        context.fillRect(x + paneWidth * 0.55, y + h * 0.5, paneWidth * 0.18, h * 0.5);
+      }
+      // Slanted reflection, then the window frame.
+      context.fillStyle = 'rgba(210,235,244,.2)';
+      context.beginPath();
+      context.moveTo(x, y + h * 0.72); context.lineTo(x + paneWidth * 0.58, y);
+      context.lineTo(x + paneWidth, y); context.lineTo(x + paneWidth * 0.42, y + h);
+      context.lineTo(x, y + h);
+      context.closePath();
+      context.fill();
+      context.strokeStyle = '#2f3a3c';
+      context.lineWidth = 5;
+      context.strokeRect(x, y, paneWidth, h);
+    }
+    // Plinth and head rail.
+    context.fillStyle = '#3a403f';
+    context.fillRect(0, height - 24, width, 24);
+    context.fillStyle = '#2a3234';
+    context.fillRect(0, 0, width, 8);
+  }, 6, 1);
+}
+// A pale striped cloth, tinted per shop through instance colours.
+function makeAwningTexture() {
+  return makeTexture(128, 32, (context, width, height) => {
+    context.fillStyle = '#f4efe4';
+    context.fillRect(0, 0, width, height);
+    context.fillStyle = 'rgba(88,82,72,.34)';
+    for (let x = 0; x < width; x += 32) context.fillRect(x + 16, 0, 16, height);
+    context.fillStyle = 'rgba(255,255,255,.55)';
+    context.fillRect(0, 0, width, 5);
+  }, 4, 1);
+}
 function makeSignTexture(sign) {
   return makeTexture(256, 64, (context, width, height) => {
     context.fillStyle = '#16211f';
@@ -356,11 +434,26 @@ export function createWorld(scene) {
     ? new THREE.MeshStandardMaterial({ map: roofTexture, color: 0x9b9b96, roughness: 1 })
     : material(0x3d4245);
   const glassMaterial = material(0x2c4a54, { roughness: 0.12, metalness: 0.75 });
-  // Warm interior glow keeps the shopfront glass from reading as a black hole.
-  const shopGlassMaterial = new THREE.MeshStandardMaterial({
-    color: 0x2c3f45, roughness: 0.22, metalness: 0.45,
-    emissive: 0x6b4a26, emissiveIntensity: 0.85,
+  // Shop windows: one instanced mesh per look, four looks in all.
+  const shopfrontMaterials = SHOPFRONT_LOOKS.map((look, variant) => {
+    const texture = makeShopfrontTexture(variant);
+    return texture
+      ? new THREE.MeshStandardMaterial({
+        map: texture, color: 0xffffff, roughness: 0.34, metalness: 0.18,
+        emissive: 0x3a2a18, emissiveIntensity: 0.35,
+      })
+      : new THREE.MeshStandardMaterial({
+        color: 0x2c3f45, roughness: 0.22, metalness: 0.45,
+        emissive: 0x6b4a26, emissiveIntensity: 0.85,
+      });
   });
+  const awningTexture = makeAwningTexture();
+  const awningMaterial = awningTexture
+    ? new THREE.MeshStandardMaterial({
+      map: awningTexture, color: 0xffffff, roughness: 0.85,
+      emissive: 0xffffff, emissiveMap: awningTexture, emissiveIntensity: 0.14,
+    })
+    : material(0x9c5748, { roughness: 0.9, emissive: 0x2a1512 });
   const frameMaterial = material(0x2b3336, { roughness: 0.6 });
   const darkMetal = material(0x262d30, { roughness: 0.55, metalness: 0.4 });
   const chrome = material(0xbfc8c6, { roughness: 0.25, metalness: 0.85 });
@@ -466,7 +559,7 @@ export function createWorld(scene) {
   const parapetItems = [];
   const acItems = [];
   const tankItems = [];
-  const shopfrontItems = [];
+  const shopfrontItems = SHOPFRONT_LOOKS.map(() => []);
   const fasciaItems = [];
   const signItems = SHOP_SIGNS.map(() => []);
   const roofItems = [];
@@ -593,14 +686,18 @@ export function createWorld(scene) {
       // Ground floor shopfront on the wall that faces the nearest street.
       const facing = lot === 0 ? -1 : 1;
       const sideWall = px + facing * (w / 2 + 0.16);
-      shopfrontItems.push([sideWall, 1.7, pz, 0.4, 2.8, d - 2.4]);
+      // One shop in six is shuttered; the rest show lit windows.
+      const shopSeed = (bx * 7 + bz * 3 + lot * 5) % 6;
+      const shopfrontLook = shopSeed === 5 ? 3 : shopSeed % 3;
+      shopfrontItems[shopfrontLook].push([sideWall, 1.7, pz, 0.4, 2.8, d - 2.4]);
       fasciaItems.push([px + facing * (w / 2 + 0.2), 3.55, pz, 0.5, 0.9, d - 1.4]);
       if (lot === 0) {
         const style = signIndex++ % signMaterials.length;
-        signItems[style].push([px + facing * (w / 2 + 0.47), 3.6, pz, 5.6, 1.35, 1, facing > 0 ? Math.PI / 2 : -Math.PI / 2]);
+        signItems[style].push([px + facing * (w / 2 + 0.47), 3.56, pz, 5.6, 1, 1, facing > 0 ? Math.PI / 2 : -Math.PI / 2]);
       }
       if (random() < 0.7) {
-        awnings.push([px + facing * (w / 2 + 1.15), 3.02, pz, Math.min(d - 2, 9), 0.12, 2.1, Math.PI / 2]);
+        // A shallow awning tucked under the sign band, so the glass stays in view.
+        awnings.push([px + facing * (w / 2 + 0.72), 2.94, pz, Math.min(d - 2, 9), 0.14, 1.5, Math.PI / 2]);
       }
       // A shorter upper tier on tall buildings makes towers read at a distance.
       if (height >= 25) {
@@ -642,8 +739,10 @@ export function createWorld(scene) {
     lampPosts.push([x - 20, 0, z - 20], [x + 20, 0, z + 20]);
   }
 
-  addInstances(scene, unitBox, shopGlassMaterial, shopfrontItems);
-  addInstances(scene, unitBox, material(0x30393b, { roughness: 0.7 }), fasciaItems);
+  shopfrontMaterials.forEach((shopMaterial, variant) => {
+    addInstances(scene, unitBox, shopMaterial, shopfrontItems[variant]);
+  });
+  addInstances(scene, unitBox, material(0x3d4547, { roughness: 0.7 }), fasciaItems);
   signItems.forEach((items, style) => {
     addInstances(scene, new THREE.PlaneGeometry(1, 1), signMaterials[style], items, { castShadow: false });
   });
@@ -656,8 +755,17 @@ export function createWorld(scene) {
   addInstances(scene, unitBox, sidewalkMaterial, sidewalkTops, { castShadow: false });
   addInstances(scene, unitBox, grassMaterial, lawns, { castShadow: false });
 
-  // Awnings above the shopfronts.
-  addInstances(scene, unitBox, material(0xb65d48, { roughness: 0.9 }), awnings, { castShadow: true });
+  // Awnings above the shopfronts, each in its own cloth colour.
+  const awningMesh = addInstances(scene, unitBox, awningMaterial, awnings);
+  if (awningMesh) {
+    const tint = new THREE.Color();
+    const cloths = [0xc4533f, 0x3d7f76, 0xd8a24c, 0x74864f, 0xa9603f, 0x6f7f96];
+    awnings.forEach((item, index) => {
+      tint.setHex(cloths[Math.round(item[0] * 3 + item[2] * 5 + index) % cloths.length]);
+      awningMesh.setColorAt(index, tint);
+    });
+    if (awningMesh.instanceColor) awningMesh.instanceColor.needsUpdate = true;
+  }
 
   // Suburban houses: hip roofs, porches, doors, drives and hedges. One draw call each.
   const roofGeometry = new THREE.ConeGeometry(Math.SQRT1_2, 1, 4, 1);
