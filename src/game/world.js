@@ -323,7 +323,8 @@ export function createWorld(scene) {
   if (hasDom) {
     // The scan is very dark; screen a grey over it so sunlit asphalt reads
     // like worn concrete instead of black tarmac.
-    new THREE.TextureLoader().load('/textures/asphalt.jpg', image => {
+    new THREE.TextureLoader().load('/textures/asphalt.jpg', texture => {
+      const image = texture.image;
       const canvas = document.createElement('canvas');
       const size = Math.min(1024, image.width || 1024);
       canvas.width = canvas.height = size;
