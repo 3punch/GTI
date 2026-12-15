@@ -45,8 +45,13 @@ const STREETS_Z = [
 const hasDom = typeof document !== 'undefined';
 const unitBox = new THREE.BoxGeometry(1, 1, 1);
 const unitCylinder = new THREE.CylinderGeometry(1, 1, 1, 10);
-const unitIco = new THREE.IcosahedronGeometry(1, 1);
+// 20-triangle trees and 8-triangle bulbs look the same as the 80- and 140-triangle
+// versions at their size, and the scene submits hundreds of thousands fewer triangles.
+const unitIco = new THREE.IcosahedronGeometry(1, 0);
+const unitBulb = new THREE.OctahedronGeometry(1, 0);
 const unitSphere = new THREE.SphereGeometry(1, 10, 8);
+const flatQuad = new THREE.PlaneGeometry(1, 1);
+flatQuad.rotateX(-Math.PI / 2);
 
 const m4 = new THREE.Matrix4();
 const quat = new THREE.Quaternion();
@@ -63,15 +68,54 @@ function setInstance(mesh, index, x, y, z, sx, sy, sz, rotation = 0) {
 function seeded(seed) {
   return () => { seed = (Math.imul(1664525, seed) + 1013904223) >>> 0; return seed / 4294967296; };
 }
+// Instanced sets are split into a 4 x 4 grid of city regions. With a tight bounding
+// sphere per region the camera and the shadow camera skip every region outside their
+// view; one mesh for the whole city could never be culled and was drawn in full on
+// every frame and every shadow pass.
+const INSTANCE_REGIONS = 4;
 function addInstances(scene, geometry, material, items, options = {}) {
   if (!items.length) return null;
-  const mesh = new THREE.InstancedMesh(geometry, material, items.length);
-  items.forEach((item, index) => setInstance(mesh, index, ...item));
-  mesh.castShadow = options.castShadow ?? true;
-  mesh.receiveShadow = options.receiveShadow ?? true;
-  mesh.frustumCulled = false;
-  scene.add(mesh);
-  return mesh;
+  const buckets = new Map();
+  if (options.single) {
+    buckets.set(0, items.map((item, index) => ({ item, index })));
+  } else {
+    const span = HALF * 2;
+    items.forEach((item, index) => {
+      const cx = THREE.MathUtils.clamp(Math.floor((item[0] + HALF) / span * INSTANCE_REGIONS), 0, INSTANCE_REGIONS - 1);
+      const cz = THREE.MathUtils.clamp(Math.floor((item[2] + HALF) / span * INSTANCE_REGIONS), 0, INSTANCE_REGIONS - 1);
+      const key = cx + cz * INSTANCE_REGIONS;
+      let bucket = buckets.get(key);
+      if (!bucket) { bucket = []; buckets.set(key, bucket); }
+      bucket.push({ item, index });
+    });
+  }
+  const meshes = [];
+  const slots = new Map();
+  for (const bucket of buckets.values()) {
+    const mesh = new THREE.InstancedMesh(geometry, material, bucket.length);
+    bucket.forEach(({ item, index }, local) => {
+      setInstance(mesh, local, ...item);
+      slots.set(index, [mesh, local]);
+    });
+    mesh.castShadow = options.castShadow ?? true;
+    mesh.receiveShadow = options.receiveShadow ?? true;
+    mesh.computeBoundingSphere();
+    scene.add(mesh);
+    meshes.push(mesh);
+  }
+  if (meshes.length === 1) return meshes[0];
+  // Colour callers address instances by their original item index.
+  return {
+    meshes,
+    setColorAt(index, color) {
+      const slot = slots.get(index);
+      if (!slot) return;
+      const [mesh, local] = slot;
+      mesh.setColorAt(local, color);
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    },
+    instanceColor: null,
+  };
 }
 function addMesh(parent, geometry, material, x, y, z) {
   const mesh = new THREE.Mesh(geometry, material);
@@ -114,7 +158,15 @@ const FACADES = [
   { base: '#b7aa9a', trim: '#8d8173', glass: '#688792', dark: '#998d7f', color: 0xb7aa9a },
 ];
 
-function makeFacadeTexture(style, seed) {
+// Facade textures are shared per style/variant, so the 200 buildings do not each
+// rasterise and upload their own 256x256 canvas.
+const facadeTextureCache = new Map();
+function makeFacadeTexture(styleIndex, variant) {
+  const key = `${styleIndex}|${variant}`;
+  if (!facadeTextureCache.has(key)) facadeTextureCache.set(key, buildFacadeTexture(FACADES[styleIndex], styleIndex * 97 + variant * 131 + 7));
+  return facadeTextureCache.get(key);
+}
+function buildFacadeTexture(style, seed) {
   return makeTexture(256, 256, (context, width, height) => {
     const rand = seeded(seed);
     context.fillStyle = style.base;
@@ -190,7 +242,12 @@ function makeTowerTexture(variant) {
   }, 3, 10);
 }
 
-function makeHouseTexture(style) {
+const houseTextureCache = new Map();
+function makeHouseTexture(styleIndex) {
+  if (!houseTextureCache.has(styleIndex)) houseTextureCache.set(styleIndex, buildHouseTexture(FACADES[styleIndex]));
+  return houseTextureCache.get(styleIndex);
+}
+function buildHouseTexture(style) {
   return makeTexture(256, 128, (context, width, height) => {
     context.fillStyle = style.base;
     context.fillRect(0, 0, width, height);
@@ -474,6 +531,34 @@ function makeFrondGeometry() {
   return geometry;
 }
 
+const facadeMaterialCache = new Map();
+function facadeMaterialFor(styleIndex, variant, repeatX, repeatY) {
+  const key = `${styleIndex}|${variant}|${repeatX}|${repeatY}`;
+  if (!facadeMaterialCache.has(key)) {
+    const texture = makeFacadeTexture(styleIndex, variant);
+    let facade;
+    if (texture) {
+      texture.repeat.set(repeatX, repeatY);
+      facade = new THREE.MeshStandardMaterial({ map: texture, color: 0xffffff, roughness: 0.82, metalness: 0.03 });
+    } else {
+      facade = new THREE.MeshStandardMaterial({ color: FACADES[styleIndex].color, roughness: 0.88 });
+    }
+    facadeMaterialCache.set(key, facade);
+  }
+  return facadeMaterialCache.get(key);
+}
+const houseMaterialCache = new Map();
+function houseMaterialFor(styleIndex) {
+  if (!houseMaterialCache.has(styleIndex)) {
+    const texture = makeHouseTexture(styleIndex);
+    const facade = texture
+      ? new THREE.MeshStandardMaterial({ map: texture, color: 0xffffff, roughness: 0.92 })
+      : new THREE.MeshStandardMaterial({ color: FACADES[styleIndex].color, roughness: 0.88 });
+    houseMaterialCache.set(styleIndex, facade);
+  }
+  return houseMaterialCache.get(styleIndex);
+}
+
 export function createWorld(scene) {
   const random = seeded(3271);
   const material = (color, options = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.88, ...options });
@@ -481,7 +566,7 @@ export function createWorld(scene) {
   // ---- textures and shared materials
   const asphalt = new THREE.MeshStandardMaterial({ color: 0xdedfe0, roughness: 0.94, metalness: 0.05 });
   if (hasDom) {
-    new THREE.TextureLoader().load('/textures/asphalt.jpg', texture => {
+    new THREE.TextureLoader().load('textures/asphalt.jpg', texture => {
       const image = texture.image;
       const canvas = document.createElement('canvas');
       const size = Math.min(1024, image.width || 1024);
@@ -587,8 +672,10 @@ export function createWorld(scene) {
       alongX.receiveShadow = true; roadGroup.add(alongX);
     }
   }
-  addInstances(scene, unitBox, dashMaterial,
-    markings.map(v => [v.x, 0.06, v.z, v.axis ? 5 : 0.16, 0.015, v.axis ? 0.16 : 5]),
+  // Painted road markings are flat: two triangles per mark instead of a twelve-triangle box.
+  const flat = list => list.map(([x, y, z, sx, , sz, rotation = 0]) => [x, y, z, sx, 1, sz, rotation]);
+  addInstances(scene, flatQuad, dashMaterial,
+    flat(markings.map(v => [v.x, 0.06, v.z, v.axis ? 5 : 0.16, 0.015, v.axis ? 0.16 : 5])),
     { castShadow: false }
   );
 
@@ -605,8 +692,8 @@ export function createWorld(scene) {
       stopLines.push([x + side * 14.2, 0.065, z, 3.6, 0.02, 0.4], [x, 0.065, z + side * 14.2, 0.4, 0.02, 3.6]);
     }
   }
-  addInstances(scene, unitBox, paintMaterial, crossings, { castShadow: false });
-  addInstances(scene, unitBox, paintMaterial, stopLines, { castShadow: false });
+  addInstances(scene, flatQuad, paintMaterial, flat(crossings), { castShadow: false });
+  addInstances(scene, flatQuad, paintMaterial, flat(stopLines), { castShadow: false });
 
   const manholes = [];
   for (let i = 0; i <= BLOCKS; i++) for (let j = 0; j <= BLOCKS; j++) {
@@ -748,23 +835,12 @@ export function createWorld(scene) {
       if (downtown) {
         facadeMaterial = towerMaterials[(bx + bz + lot) % towerMaterials.length];
       } else {
-        const style = FACADES[(bx * 3 + bz * 5 + lot) % (residential ? 3 : FACADES.length)];
+        const styleIndex = (bx * 3 + bz * 5 + lot) % (residential ? 3 : FACADES.length);
         if (residential) {
-          const houseTexture = makeHouseTexture(style);
-          facadeMaterial = houseTexture
-            ? new THREE.MeshStandardMaterial({ map: houseTexture, color: 0xffffff, roughness: 0.92 })
-            : material(style.color);
-          sidingMaterial = sidingMaterials[(bx * 3 + bz * 5 + lot) % sidingMaterials.length];
+          facadeMaterial = houseMaterialFor(styleIndex);
+          sidingMaterial = sidingMaterials[styleIndex];
         } else {
-          const facadeTexture = makeFacadeTexture(style, (bx * 71 + bz * 37 + lot) * 131 + 7);
-          if (facadeTexture) {
-            facadeTexture.repeat.set(Math.max(1, Math.round(w / 9)), Math.max(1, Math.round(height / 11)));
-            facadeMaterial = new THREE.MeshStandardMaterial({
-              map: facadeTexture, color: 0xffffff, roughness: 0.82, metalness: 0.03,
-            });
-          } else {
-            facadeMaterial = material(style.color);
-          }
+          facadeMaterial = facadeMaterialFor(styleIndex, (bx + bz + lot) % 2, Math.max(1, Math.round(w / 9)), Math.max(1, Math.round(height / 11)));
         }
       }
       const geometry = new THREE.BoxGeometry(w, height, d);
@@ -997,7 +1073,7 @@ export function createWorld(scene) {
   });
   addInstances(scene, unitBox, material(0x39413f, { roughness: 0.6, metalness: 0.4 }), lampHeadItems);
   const glowMaterial = new THREE.MeshBasicMaterial({ color: 0xffe3ad, transparent: true, opacity: 0.85, toneMapped: false });
-  addInstances(scene, unitSphere, glowMaterial, lampHeadItems.map(v => [v[0], 5.9, v[2], 0.24, 0.16, 0.44]), { castShadow: false });
+  addInstances(scene, unitBulb, glowMaterial, lampHeadItems.map(v => [v[0], 5.9, v[2], 0.24, 0.16, 0.44]), { castShadow: false });
 
   // Traffic lights.
   for (let i = 0; i <= BLOCKS; i++) for (let j = 0; j <= BLOCKS; j++) {
@@ -1013,7 +1089,7 @@ export function createWorld(scene) {
   addInstances(scene, new THREE.CylinderGeometry(0.1, 0.14, 5.2, 6), darkMetal, trafficPoles);
   addInstances(scene, unitBox, frameMaterial, trafficHeads);
   const lampInstanceMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
-  const signalMesh = addInstances(scene, unitSphere, lampInstanceMaterial, trafficLamps, { castShadow: false, receiveShadow: false });
+  const signalMesh = addInstances(scene, unitBulb, lampInstanceMaterial, trafficLamps, { castShadow: false, receiveShadow: false });
   const signalColor = new THREE.Color();
   function paintSignals(time) {
     if (!signalMesh) return;
@@ -1318,12 +1394,11 @@ export function createWorld(scene) {
     const width = 9 + random() * 20, height = 8 + random() * 34;
     skylineItems.push([Math.cos(angle) * radius, height / 2 - 2, Math.sin(angle) * radius, width, height, width, angle]);
   }
-  const skyline = addInstances(scene, unitBox, new THREE.MeshStandardMaterial({ color: 0x8ea3a6, roughness: 1 }), skylineItems, { castShadow: false, receiveShadow: false });
-  if (skyline) skyline.frustumCulled = false;
+  addInstances(scene, unitBox, new THREE.MeshStandardMaterial({ color: 0x8ea3a6, roughness: 1 }), skylineItems, { castShadow: false, receiveShadow: false });
 
   // ---- simulation hooks
   let clock = 0;
-  let signalClock = -1;
+  let signalPhase = -1;
   const milestone = [
     { fa: 'برج میلاد', en: 'MILAD TOWER', x: -HALF + 2.5 * CELL, z: -HALF + 2.5 * CELL },
     { fa: 'برج آزادی', en: 'AZADI TOWER', x: -HALF + 1.5 * CELL, z: -HALF + 6.5 * CELL },
@@ -1358,9 +1433,12 @@ export function createWorld(scene) {
         cloud.position.x += cloud.userData.speed * dt;
         if (cloud.position.x > 1300) cloud.position.x = -1300;
       }
-      if (clock > signalClock + 0.25) {
+      // Repainting 363 signal bulbs every 0.25 s forced a GPU buffer upload each time;
+      // the lights only change when the 4 s phase changes.
+      const phase = Math.floor(clock / 4) % 3;
+      if (phase !== signalPhase) {
+        signalPhase = phase;
         paintSignals(clock);
-        signalClock = clock;
       }
       const flicker = 0.86 + Math.sin(clock * 7.3) * 0.08 + Math.sin(clock * 2.1) * 0.06;
       signMaterials[1].opacity = flicker;

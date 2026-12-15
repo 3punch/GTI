@@ -14,7 +14,10 @@ function shape(sx, sy, sz, radius = 0.06) {
   const key = `${sx.toFixed(2)}|${sy.toFixed(2)}|${sz.toFixed(2)}|${radius.toFixed(2)}`;
   if (!geometryCache.has(key)) {
     const r = Math.min(radius, Math.min(sx, sy, sz) * 0.42);
-    geometryCache.set(key, r > 0.004 ? new RoundedBoxGeometry(sx, sy, sz, 2, r) : new THREE.BoxGeometry(sx, sy, sz));
+    // Rounded boxes cost 300 triangles at the default detail and 108 one step down,
+    // with almost no visible difference on limbs and car parts. Edges under 4 cm are
+    // not visible at all, so those use a plain 12-triangle box.
+    geometryCache.set(key, r > 0.04 ? new RoundedBoxGeometry(sx, sy, sz, 1, r) : new THREE.BoxGeometry(sx, sy, sz));
   }
   return geometryCache.get(key);
 }
@@ -22,29 +25,32 @@ function shape(sx, sy, sz, radius = 0.06) {
 function block(parent, color, x, y, z, sx, sy, sz, radius = 0.05, options) {
   const mesh = new THREE.Mesh(shape(sx, sy, sz, radius), material(color, options));
   mesh.position.set(x, y, z);
-  mesh.castShadow = true;
-  mesh.receiveShadow = true;
+  // People and weapons use the cheap ground blob shadow; skipping per-part shadow passes keeps the crowd fast.
+  mesh.castShadow = false;
+  mesh.receiveShadow = false;
   parent.add(mesh);
   return mesh;
 }
+let shadowGeometry = null, shadowMaterial = null;
 function softShadow(parent, width, length) {
-  const canvas = typeof document !== 'undefined' ? document.createElement('canvas') : null;
-  let texture = null;
-  if (canvas) {
-    canvas.width = canvas.height = 128;
-    const context = canvas.getContext('2d');
-    const grad = context.createRadialGradient(64, 64, 4, 64, 64, 62);
-    grad.addColorStop(0, 'rgba(12,18,16,.5)');
-    grad.addColorStop(0.7, 'rgba(12,18,16,.24)');
-    grad.addColorStop(1, 'rgba(12,18,16,0)');
-    context.fillStyle = grad;
-    context.fillRect(0, 0, 128, 128);
-    texture = new THREE.CanvasTexture(canvas);
+  if (!shadowMaterial) {
+    const canvas = typeof document !== 'undefined' ? document.createElement('canvas') : null;
+    let texture = null;
+    if (canvas) {
+      canvas.width = canvas.height = 128;
+      const context = canvas.getContext('2d');
+      const grad = context.createRadialGradient(64, 64, 4, 64, 64, 62);
+      grad.addColorStop(0, 'rgba(12,18,16,.5)');
+      grad.addColorStop(0.7, 'rgba(12,18,16,.24)');
+      grad.addColorStop(1, 'rgba(12,18,16,0)');
+      context.fillStyle = grad;
+      context.fillRect(0, 0, 128, 128);
+      texture = new THREE.CanvasTexture(canvas);
+    }
+    shadowGeometry = new THREE.PlaneGeometry(1, 1);
+    shadowMaterial = new THREE.MeshBasicMaterial({ map: texture, color: texture ? 0xffffff : 0x1a211e, transparent: true, opacity: texture ? 1 : 0.22, depthWrite: false });
   }
-  const mesh = new THREE.Mesh(
-    new THREE.PlaneGeometry(1, 1),
-    new THREE.MeshBasicMaterial({ map: texture, color: texture ? 0xffffff : 0x1a211e, transparent: true, opacity: texture ? 1 : 0.22, depthWrite: false })
-  );
+  const mesh = new THREE.Mesh(shadowGeometry, shadowMaterial);
   mesh.rotation.x = -Math.PI / 2;
   mesh.position.y = 0.02;
   mesh.scale.set(width * 2.1, length * 2.1, 1);
@@ -198,6 +204,14 @@ const BODIES = {
   sport:  { width: 2.24, length: 4.35, ride: 0.50, bodyH: 0.46, cabinLen: 1.85, cabinH: 0.36, cabinZ: -0.34, roofY: 1.20, wheelR: 0.43, wheelZ: 1.40, track: 1.06, hood: 1.62, trunk: 0.85 },
 };
 
+const carMaterialCache = new Map();
+const carPiecesCache = new Map();
+const carWheelCache = new Map();
+function sharedCarMaterial(key, make) {
+  if (!carMaterialCache.has(key)) carMaterialCache.set(key, make());
+  return carMaterialCache.get(key);
+}
+
 export function makeCar(color = 0xd58358, police = false, style = 'sedan') {
   const body = BODIES[style] || BODIES.sedan;
   const { width: W, length: L, ride: RIDE, bodyH: BH, cabinLen: CL, cabinH: CH, cabinZ: CZ, roofY: ROOF, wheelR: WR, wheelZ: WZ, track: TRACK, hood: HOOD, trunk: TRUNK } = body;
@@ -205,19 +219,39 @@ export function makeCar(color = 0xd58358, police = false, style = 'sedan') {
   softShadow(group, W * 0.56, L * 0.5);
 
   const paintColor = police ? 0xe8edef : color;
-  const paint = new THREE.MeshPhysicalMaterial({
+  const paint = sharedCarMaterial('paint|' + paintColor, () => new THREE.MeshPhysicalMaterial({
     color: paintColor, roughness: 0.28, metalness: 0.25,
     clearcoat: 0.85, clearcoatRoughness: 0.14,
-  });
-  const glass = new THREE.MeshPhysicalMaterial({
+  }));
+  const glass = sharedCarMaterial('glass', () => new THREE.MeshPhysicalMaterial({
     color: 0x1e3540, roughness: 0.06, metalness: 0.4, clearcoat: 1, transparent: true, opacity: 0.92,
-  });
-  const trim = new THREE.MeshStandardMaterial({ color: 0x1b2325, roughness: 0.45, metalness: 0.55 });
-  const chrome = new THREE.MeshStandardMaterial({ color: 0xc6cfcc, roughness: 0.18, metalness: 0.95 });
-  const rubber = new THREE.MeshStandardMaterial({ color: 0x1a1e20, roughness: 0.95 });
-  const rimMaterial = new THREE.MeshStandardMaterial({ color: 0x9aa7a5, roughness: 0.3, metalness: 0.9 });
+  }));
+  const trim = sharedCarMaterial('trim', () => new THREE.MeshStandardMaterial({ color: 0x1b2325, roughness: 0.45, metalness: 0.55 }));
+  const chrome = sharedCarMaterial('chrome', () => new THREE.MeshStandardMaterial({ color: 0xc6cfcc, roughness: 0.18, metalness: 0.95 }));
+  const rubber = sharedCarMaterial('rubber', () => new THREE.MeshStandardMaterial({ color: 0x1a1e20, roughness: 0.95 }));
+  const rimMaterial = sharedCarMaterial('rim', () => new THREE.MeshStandardMaterial({ color: 0x9aa7a5, roughness: 0.3, metalness: 0.9 }));
 
-  // Body parts are merged per material, so each car costs a handful of draw calls.
+  // Body geometry is built once per style and reused, and parts are merged per material,
+  // so each car costs a handful of draw calls and spawning is cheap.
+  const cacheKey = `${style}|${police ? 1 : 0}`;
+  let pieces = carPiecesCache.get(cacheKey);
+  const wheelKey = WR.toFixed(3);
+  let wheelGeometry = carWheelCache.get(wheelKey);
+  if (!wheelGeometry) {
+    const spokes = [];
+    for (let i = 0; i < 4; i++) {
+      const spoke = shape(WR * 0.78, 0.07, WR * 1.1, 0.02).clone();
+      spoke.rotateX(i * Math.PI / 4);
+      spokes.push(spoke);
+    }
+    wheelGeometry = {
+      tire: new THREE.CylinderGeometry(WR, WR, 0.32, 16),
+      rim: new THREE.CylinderGeometry(WR * 0.6, WR * 0.6, 0.34, 12),
+      spokes: mergeGeometries(spokes, false),
+    };
+    carWheelCache.set(wheelKey, wheelGeometry);
+  }
+  if (!pieces) {
   const buckets = new Map();
   const add = (materialRef, sx, sy, sz, x, y, z, radius = 0.06, rotX = 0) => {
     let geometry = shape(sx, sy, sz, radius).clone();
@@ -227,20 +261,9 @@ export function makeCar(color = 0xd58358, police = false, style = 'sedan') {
     if (!buckets.has(materialRef)) buckets.set(materialRef, []);
     buckets.get(materialRef).push(geometry);
   };
-  const flush = () => {
-    for (const [materialRef, list] of buckets) {
-      const merged = list.length > 1 ? mergeGeometries(list, false) : list[0];
-      if (!merged) continue;
-      const mesh = new THREE.Mesh(merged, materialRef);
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      group.add(mesh);
-    }
-    buckets.clear();
-  };
-  const headlightMaterial = new THREE.MeshStandardMaterial({ color: 0xfff6d8, emissive: 0xfff0c0, emissiveIntensity: 0.5, roughness: 0.2 });
-  const taillightMaterial = new THREE.MeshStandardMaterial({ color: 0xd03127, emissive: 0x9c1a12, emissiveIntensity: 0.55, roughness: 0.3 });
-  const plateMaterial = new THREE.MeshStandardMaterial({ color: 0xe4dfcc, roughness: 0.6 });
+  const headlightMaterial = sharedCarMaterial('headlight', () => new THREE.MeshStandardMaterial({ color: 0xfff6d8, emissive: 0xfff0c0, emissiveIntensity: 0.5, roughness: 0.2 }));
+  const taillightMaterial = sharedCarMaterial('taillight', () => new THREE.MeshStandardMaterial({ color: 0xd03127, emissive: 0x9c1a12, emissiveIntensity: 0.55, roughness: 0.3 }));
+  const plateMaterial = sharedCarMaterial('plate', () => new THREE.MeshStandardMaterial({ color: 0xe4dfcc, roughness: 0.6 }));
 
   const nose = L / 2, tail = -L / 2;
   const cabinFront = CZ + CL / 2, cabinBack = CZ - CL / 2;
@@ -327,37 +350,41 @@ export function makeCar(color = 0xd58358, police = false, style = 'sedan') {
     for (const side of [-1, 1]) add(paint, 0.12, 0.42, bedLen, side * (W / 2 - 0.08), deck + 0.18, bedZ, 0.04);
   }
 
+  if (police) {
+    add(trim, W - 0.15, 0.16, 0.45, 0, ROOF + 0.14, 0.1, 0.05);
+    add(sharedCarMaterial('police|blue', () => new THREE.MeshStandardMaterial({ color: 0x2f6bff, emissive: 0x1f4bff, emissiveIntensity: 1.4, roughness: 0.3 })), 0.5, 0.18, 0.34, -0.5, ROOF + 0.18, 0.1, 0.05);
+    add(sharedCarMaterial('police|red', () => new THREE.MeshStandardMaterial({ color: 0xff3a3a, emissive: 0xd01a1a, emissiveIntensity: 1.4, roughness: 0.3 })), 0.5, 0.18, 0.34, 0.5, ROOF + 0.18, 0.1, 0.05);
+    const stripe = sharedCarMaterial('police|stripe', () => new THREE.MeshStandardMaterial({ color: 0x2450b8, roughness: 0.5 }));
+    for (const side of [-1, 1]) add(stripe, 0.04, 0.34, 1.1, side * (W / 2 + 0.02), RIDE + 0.12, 0.1, 0.02);
+    add(trim, 0.9, 0.16, 0.3, 0, ROOF + 0.25, nose - 0.25, 0.05);
+  }
+    pieces = [];
+    for (const [materialRef, list] of buckets) {
+      const merged = list.length > 1 ? mergeGeometries(list, false) : list[0];
+      if (merged) pieces.push([materialRef, merged]);
+    }
+    carPiecesCache.set(cacheKey, pieces);
+  }
+  for (const [materialRef, geometry] of pieces) {
+    const mesh = new THREE.Mesh(geometry, materialRef);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    group.add(mesh);
+  }
   const wheels = [];
   for (const x of [-TRACK, TRACK]) for (const z of [-WZ, WZ]) {
     const spin = new THREE.Group();
     spin.position.set(x, WR, z);
-    group.add(spin);
-    const tire = new THREE.Mesh(new THREE.CylinderGeometry(WR, WR, 0.32, 20), rubber);
+    const tire = new THREE.Mesh(wheelGeometry.tire, rubber);
     tire.rotation.z = Math.PI / 2;
-    tire.castShadow = true;
     spin.add(tire);
-    const rim = new THREE.Mesh(new THREE.CylinderGeometry(WR * 0.6, WR * 0.6, 0.34, 14), rimMaterial);
+    const rim = new THREE.Mesh(wheelGeometry.rim, rimMaterial);
     rim.rotation.z = Math.PI / 2;
     spin.add(rim);
-    const spokes = [];
-    for (let i = 0; i < 4; i++) {
-      const spoke = shape(WR * 0.78, 0.07, WR * 1.1, 0.02).clone();
-      spoke.rotateX(i * Math.PI / 4);
-      spokes.push(spoke);
-    }
-    spin.add(new THREE.Mesh(mergeGeometries(spokes, false), trim));
+    spin.add(new THREE.Mesh(wheelGeometry.spokes, trim));
+    group.add(spin);
     wheels.push(spin);
   }
   group.userData.wheels = wheels;
-
-  if (police) {
-    add(trim, W - 0.15, 0.16, 0.45, 0, ROOF + 0.14, 0.1, 0.05);
-    add(new THREE.MeshStandardMaterial({ color: 0x2f6bff, emissive: 0x1f4bff, emissiveIntensity: 1.4, roughness: 0.3 }), 0.5, 0.18, 0.34, -0.5, ROOF + 0.18, 0.1, 0.05);
-    add(new THREE.MeshStandardMaterial({ color: 0xff3a3a, emissive: 0xd01a1a, emissiveIntensity: 1.4, roughness: 0.3 }), 0.5, 0.18, 0.34, 0.5, ROOF + 0.18, 0.1, 0.05);
-    const stripe = new THREE.MeshStandardMaterial({ color: 0x2450b8, roughness: 0.5 });
-    for (const side of [-1, 1]) add(stripe, 0.04, 0.34, 1.1, side * (W / 2 + 0.02), RIDE + 0.12, 0.1, 0.02);
-    add(trim, 0.9, 0.16, 0.3, 0, ROOF + 0.25, nose - 0.25, 0.05);
-  }
-  flush();
   return group;
 }

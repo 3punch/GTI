@@ -1,8 +1,4 @@
 import * as THREE from 'three';
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { createWorld, BLOCKS, CELL, HALF, ROAD, SKY, SUN_DIRECTION } from './game/world.js';
 import { makePerson, animatePerson, makeCar, makeWeapons, setPersonWeapon, CAR_STYLES } from './game/actors.js';
 import { unlockAudio, playEffect } from './game/audio.js';
@@ -11,7 +7,7 @@ const $ = id => document.getElementById(id);
 const canvas = document.createElement('canvas');
 $('canvas').appendChild(canvas);
 const renderer = new THREE.WebGLRenderer({canvas, antialias:true, powerPreference:'high-performance'});
-renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1));
 renderer.setSize(innerWidth, innerHeight);
 renderer.outputColorSpace=THREE.SRGBColorSpace;
 renderer.toneMapping=THREE.ACESFilmicToneMapping;
@@ -27,13 +23,13 @@ scene.add(new THREE.AmbientLight(0xffd9b0,0.42));
 const sunlight=new THREE.DirectionalLight(0xffe3b8,2.5);
 sunlight.position.copy(SUN_DIRECTION).multiplyScalar(140);
 sunlight.castShadow=true;
-sunlight.shadow.mapSize.set(2048,2048);
+sunlight.shadow.mapSize.set(1024,1024);
 sunlight.shadow.camera.near=20;
 sunlight.shadow.camera.far=400;
-sunlight.shadow.camera.left=-85;
-sunlight.shadow.camera.right=85;
-sunlight.shadow.camera.top=85;
-sunlight.shadow.camera.bottom=-85;
+sunlight.shadow.camera.left=-70;
+sunlight.shadow.camera.right=70;
+sunlight.shadow.camera.top=70;
+sunlight.shadow.camera.bottom=-70;
 sunlight.shadow.bias=-0.0004;
 sunlight.shadow.normalBias=0.45;
 sunlight.shadow.camera.updateProjectionMatrix();
@@ -41,17 +37,8 @@ scene.add(sunlight); scene.add(sunlight.target);
 const skyFill=new THREE.DirectionalLight(0x9dc4e0,.18);
 skyFill.position.set(70,50,90); scene.add(skyFill);
 const world=createWorld(scene);
-let composer=null, bloomPass=null;
-try{
-  composer=new EffectComposer(renderer);
-  composer.addPass(new RenderPass(scene,camera));
-  bloomPass=new UnrealBloomPass(new THREE.Vector2(innerWidth,innerHeight),.3,.55,.86);
-  composer.addPass(bloomPass);
-  composer.addPass(new OutputPass());
-}catch(error){
-  console.warn('Post-processing is not available; rendering directly.',error);
-  composer=null;
-}
+// Bloom post-processing ran several full-screen passes every frame. Rendering straight
+// to the canvas with tone mapping keeps the look and removes that cost.
 const player=makePerson(0xe9a65e,0xb67d5a,0x35424d,0x2a2320,{sleeves:'short'});
 const weaponHolder=makeWeapons();player.add(weaponHolder);scene.add(player);
 const mm=$('minimap-canvas'); mm.width=170; mm.height=170;
@@ -80,7 +67,8 @@ function carAt(x,z,color,kind='traffic',axis=0,direction=1,style){
 function spawnActors(){
   const start=carAt(0,4.5,0xd7804e,'parked'); start.yaw=0;
   const palette=[0xc9c4b6,0x7d8a7c,0x9b3f36,0x2f3d4a,0xd9a24a,0x587a8a,0x3f5548];
-  for(let i=0;i<26;i++){
+  // 14 traffic cars and 18 walkers keep the streets alive without flooding the draw list.
+  for(let i=0;i<14;i++){
     const axis=i%2, direction=i%4<2?1:-1;
     const lane=-HALF+(1+(i%5))*CELL+direction*2.6;
     const along=-HALF+25+((i*47)% (HALF*2-50));
@@ -90,7 +78,7 @@ function spawnActors(){
   const pants=[0x35424d,0x2b2f36,0x5b5346,0x6f7a70,0x3f4a63];
   const skins=[0xc6906a,0x91644d,0xd9ac87,0x7d5238];
   const looks=[{hat:'cap',sleeves:'short'},{sleeves:'long'},{hat:'bandana',sleeves:'short',shorts:true},{sleeves:'vest',shorts:true,height:.95},{hat:'cap',sleeves:'short',shorts:true,height:1.05},{sleeves:'long',height:.92},{hat:'cap',height:1.03},{sleeves:'short'}];
-  for(let i=0;i<36;i++){
+  for(let i=0;i<18;i++){
     const p=world.randomRoad();
     const look={...looks[i%looks.length],hatColor:[0x2a3a52,0x8d2b2b,0x2f4a34,0xb8b2a2][i%4]};
     const mesh=makePerson(shirts[i%shirts.length],skins[i%skins.length],pants[i%pants.length],0x2a2320,look);
@@ -279,23 +267,32 @@ function updateMission(dt){
   }
   if(marker) marker.rotation.y+=dt*.3;
 }
+const weaponButtons=[...document.querySelectorAll('[data-weapon]')];
+const hudCache={};
+function setText(id,value){if(hudCache[id]!==value){hudCache[id]=value;$(id).textContent=value;}}
+function setDisplay(id,value){if(hudCache['d'+id]!==value){hudCache['d'+id]=value;$(id).style.display=value;}}
 function updateHUD(){
-  $('money').textContent='$'+state.money; $('health').textContent=Math.ceil(state.health); $('armor').textContent=state.armor;
-  $('wanted').textContent=state.wanted; $('wanted-stars').textContent='★'.repeat(state.wanted)+'☆'.repeat(5-state.wanted);
-  document.querySelectorAll('[data-weapon]').forEach(button=>{const selected=Number(button.dataset.weapon)===state.weapon;button.classList.toggle('selected',selected);button.setAttribute('aria-pressed',String(selected));});
-  $('weapon').textContent=WEAPONS[state.weapon].name; $('ammo').textContent=Number.isFinite(state.ammo[state.weapon])?state.ammo[state.weapon]:'∞';
-  $('enter-msg').style.display=!state.inCar&&nearestCar()?'block':'none';
+  setText('money','$'+state.money); setText('health',String(Math.ceil(state.health))); setText('armor',String(state.armor));
+  setText('wanted',String(state.wanted)); setText('wanted-stars','★'.repeat(state.wanted)+'☆'.repeat(5-state.wanted));
+  const weaponKey='w'+state.weapon+'|'+state.ammo[state.weapon];
+  if(hudCache.weaponKey!==weaponKey){
+    hudCache.weaponKey=weaponKey;
+    weaponButtons.forEach(button=>{const selected=Number(button.dataset.weapon)===state.weapon;button.classList.toggle('selected',selected);button.setAttribute('aria-pressed',String(selected));});
+  }
+  setText('weapon',WEAPONS[state.weapon].name); setText('ammo',String(Number.isFinite(state.ammo[state.weapon])?state.ammo[state.weapon]:'∞'));
+  setDisplay('enter-msg',!state.inCar&&nearestCar()?'block':'none');
   const mission=state.mission;
   const meters=mission?Math.round(Math.hypot(state.position.x-mission.target.x,state.position.z-mission.target.z)):0;
   const objective=mission?.phase==='deliver'?`تحویل بسته · ${Math.ceil(mission.remaining)} ثانیه`:'بسته رو از نشانگر فیروزه‌ای بردار';
-  $('mission').textContent=state.missionDelay>0?state.missionNotice:state.wanted>0?`از پلیس فاصله بگیر · ${meters}m`:`${objective} · ${meters}m`;
-  $('speed').style.display=state.inCar?'block':'none';
-  $('speed-value').textContent=state.inCar?Math.round(Math.abs(state.car.speed)*3.6):0;
-  $('car-health').textContent=state.inCar?`خودرو ${Math.ceil(state.car.health)}٪`:'';
-  $('street').textContent=`${world.streetNameAt(state.position.x,state.position.z)}  ·  ${state.inCar?'DRIVING':'ON FOOT'}`;
+  setText('mission',state.missionDelay>0?state.missionNotice:state.wanted>0?`از پلیس فاصله بگیر · ${meters}m`:`${objective} · ${meters}m`);
+  setDisplay('speed',state.inCar?'block':'none');
+  setText('speed-value',String(state.inCar?Math.round(Math.abs(state.car.speed)*3.6):0));
+  setText('car-health',state.inCar?`خودرو ${Math.ceil(state.car.health)}٪`:'');
+  setText('street',`${world.streetNameAt(state.position.x,state.position.z)}  ·  ${state.inCar?'DRIVING':'ON FOOT'}`);
   const gameMinutes=(8*60+Math.floor(elapsed*2))%(24*60);
-  $('clock').textContent=String(Math.floor(gameMinutes/60)).padStart(2,'0')+':'+String(gameMinutes%60).padStart(2,'0');
-  document.body.classList.toggle('damaged',state.damageFlash>0);
+  setText('clock',String(Math.floor(gameMinutes/60)).padStart(2,'0')+':'+String(gameMinutes%60).padStart(2,'0'));
+  const damaged=state.damageFlash>0;
+  if(hudCache.damaged!==damaged){hudCache.damaged=damaged;document.body.classList.toggle('damaged',damaged);}
 }
 function drawMap(){
   const size=170,range=165,center=85,scale=(size-14)/(2*range);
@@ -388,7 +385,7 @@ function update(dt){
 function frame(now){
   requestAnimationFrame(frame);const dt=Math.min(Math.max((now-lastFrame)/1000,0),.05);lastFrame=now;
   if(!state.started||state.over) return;
-  try {update(dt);if(composer)composer.render();else renderer.render(scene,camera);fpsFrames++;fpsClock+=Math.min((now-(frame.previous||now))/1000,1);frame.previous=now;if(fpsClock>=1){$('fps').textContent=Math.round(fpsFrames/fpsClock)+' fps';fpsClock=0;fpsFrames=0;}}
+  try {update(dt);renderer.render(scene,camera);fpsFrames++;fpsClock+=Math.min((now-(frame.previous||now))/1000,1);frame.previous=now;if(fpsClock>=1){$('fps').textContent=Math.round(fpsFrames/fpsClock)+' fps';fpsClock=0;fpsFrames=0;}}
   catch(error){console.error('Game loop failed:',error);state.over=true;$('final-score').textContent='مشکلی در اجرای بازی پیش آمد. دوباره تلاش کن.';document.body.classList.add('menu-open');$('gameover-screen').style.display='flex';}
 }
 function selectWeapon(index){state.weapon=index;setPersonWeapon(weaponHolder,index);updateHUD();}
@@ -412,7 +409,7 @@ window.addEventListener('mousedown',event=>{
 window.addEventListener('mousemove',event=>{if(!pointerLocked&&!(pointerUnavailable&&event.buttons))return;if(state.inCar)return;state.yaw-=event.movementX*.0022;state.pitch=THREE.MathUtils.clamp(state.pitch-event.movementY*.002,-.7,.7);});
 document.addEventListener('pointerlockchange',()=>{pointerLocked=document.pointerLockElement===canvas;if(!pointerLocked)mouseFiring=false;});
 window.addEventListener('contextmenu',event=>{if(event.target===canvas)event.preventDefault();});
-window.addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);composer?.setSize(innerWidth,innerHeight);bloomPass?.setSize(innerWidth,innerHeight);});
+window.addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});
 function start(){unlockAudio();reset();state.started=true;lastFrame=performance.now();document.body.classList.remove('menu-open');$('start-screen').style.display='none';$('gameover-screen').style.display='none';lockPointer();}
 document.querySelectorAll('[data-weapon]').forEach(button=>button.addEventListener('click',()=>{if(state.started&&!state.over)selectWeapon(Number(button.dataset.weapon));}));
 $('start-btn').addEventListener('click',start);$('restart-btn').addEventListener('click',start);
